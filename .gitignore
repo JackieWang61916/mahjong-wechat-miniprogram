@@ -3,6 +3,8 @@
 /node_modules/
 /dist/
 /packages/*/node_modules/
+/cloudfunctions/*/node_modules/
+/cloudfunctions/mahjongRoom/scoring/
 /project.config.json
 /project.private.config.json
 .env

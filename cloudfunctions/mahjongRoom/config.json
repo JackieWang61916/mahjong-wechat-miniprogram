@@ -1,0 +1,9 @@
+{
+  "triggers": [
+    {
+      "name": "purgeExpiredRooms",
+      "type": "timer",
+      "config": "0 */10 * * * * *"
+    }
+  ]
+}

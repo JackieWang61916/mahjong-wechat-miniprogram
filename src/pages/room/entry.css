@@ -1,0 +1,106 @@
+.room-entry-page {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 32rpx 28rpx calc(40rpx + env(safe-area-inset-bottom, 0px));
+  color: var(--ui-ink);
+  background: var(--ui-bg);
+}
+
+.room-entry-title {
+  display: block;
+  margin-bottom: 10rpx;
+  font-size: 42rpx;
+  font-weight: 850;
+  line-height: 1.2;
+}
+
+.room-entry-description, .room-meta {
+  display: block;
+  color: var(--ui-muted);
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+
+.room-entry-panel {
+  margin-top: 26rpx;
+  padding: 24rpx;
+  border: 1px solid var(--ui-line);
+  border-radius: 18rpx;
+  background: var(--ui-surface);
+}
+
+.room-section-title {
+  display: block;
+  font-size: 30rpx;
+  font-weight: 760;
+}
+
+.room-field-label {
+  display: block;
+  margin: 22rpx 0 10rpx;
+  font-size: 25rpx;
+  font-weight: 650;
+}
+
+.room-name-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 84rpx;
+  padding: 0 20rpx;
+  border: 1px solid var(--ui-line);
+  border-radius: 12rpx;
+  background: var(--ui-bg);
+  font-size: 28rpx;
+}
+
+.room-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 76rpx;
+  margin: 0;
+  padding: 13rpx 22rpx;
+  border: 1px solid var(--ui-line);
+  border-radius: 12rpx;
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  font-size: 26rpx;
+  font-weight: 680;
+  line-height: 1.25;
+}
+
+.room-button.primary {
+  border-color: var(--ui-ink);
+  color: #fff;
+  background: var(--ui-ink);
+}
+
+.room-button[disabled] {
+  border-color: var(--ui-line);
+  color: var(--ui-muted);
+  background: var(--ui-bg);
+}
+
+.room-button.compact { min-height: 60rpx; padding: 8rpx 16rpx; font-size: 23rpx; }
+.room-button.full { margin-top: 22rpx; }
+.room-button.danger { color: var(--ui-danger); }
+.room-button.danger[disabled] { color: var(--ui-muted); }
+
+.room-error {
+  display: block;
+  margin-top: 14rpx;
+  color: var(--ui-danger);
+  font-size: 24rpx;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.room-section-header, .room-list-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.room-empty { margin: 20rpx 0 4rpx; }

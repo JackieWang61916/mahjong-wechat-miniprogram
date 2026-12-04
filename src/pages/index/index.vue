@@ -34,6 +34,13 @@ onShareAppMessage(getAppShareMessage)
         <text class="history-count">{{ matches.length }}</text>
         <image class="arrow" :src="masterIcons.chevron" mode="aspectFit" aria-hidden="true" />
       </button>
+      <!-- #ifdef MP-WEIXIN -->
+      <navigator class="entry-card" url="/pages/room/index">
+        <view class="entry-icon"><image class="entry-symbol" :src="masterIcons.score" mode="aspectFit" aria-hidden="true" /></view>
+        <view class="entry-copy"><text class="entry-title">{{ tr('多人房间', 'Multiplayer room') }}</text></view>
+        <image class="arrow" :src="masterIcons.chevron" mode="aspectFit" aria-hidden="true" />
+      </navigator>
+      <!-- #endif -->
       <button class="language-button" :aria-label="tr('切换为英语', 'Switch to Chinese')" @tap="toggleLanguage">{{ tr('English', '中文') }}</button>
     </view>
     <BottomNav active="home" />

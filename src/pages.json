@@ -22,6 +22,24 @@
         "navigationBarTitleText": ""
       }
     }
+    // #ifdef MP-WEIXIN
+    ,{
+      "path": "pages/room/index",
+      "style": { "navigationBarTitleText": "多人房间" }
+    },
+    {
+      "path": "pages/room/join",
+      "style": { "navigationBarTitleText": "加入房间" }
+    },
+    {
+      "path": "pages/room/waiting",
+      "style": { "navigationBarTitleText": "房间座位" }
+    },
+    {
+      "path": "pages/room/scoreboard",
+      "style": { "navigationBarTitleText": "房间计分" }
+    }
+    // #endif
   ],
   "globalStyle": {
     "backgroundColor": "#ffffff",

@@ -9,7 +9,9 @@
     "dev:mp-weixin": "uni -p mp-weixin",
     "build:mp-weixin": "uni build -p mp-weixin",
     "typecheck": "vue-tsc --noEmit",
-    "test:matches": "node --test test/matches.test.mjs"
+    "test:matches": "node --test test/matches.test.mjs",
+    "build:room-cloud": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir cloudfunctions/mahjongRoom/scoring src/core/matches.ts",
+    "test:rooms": "npm run build:room-cloud && node --test --test-concurrency=1 test/room-*.test.mjs"
   },
   "dependencies": {
     "@dcloudio/uni-app": "3.0.0-alpha-5030320261021002",
@@ -21,6 +23,7 @@
   },
   "devDependencies": {
     "@dcloudio/types": "3.4.31",
+    "@dcloudio/uni-cli-shared": "3.0.0-alpha-5030320261021002",
     "@dcloudio/vite-plugin-uni": "3.0.0-alpha-5030220261016001",
     "@types/node": "22.10.1",
     "@vue/tsconfig": "0.7.0",
