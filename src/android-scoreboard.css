@@ -1,0 +1,31 @@
+/* uni-app's web page host supplies the usable height below its title bar. */
+uni-page-body:has(> .score-page) {
+  height: 100%;
+  overflow-y: auto;
+}
+
+uni-page-body > .score-page {
+  height: 100%;
+}
+
+uni-page-body .score-page > .score-card {
+  height: calc(100% - var(--bottom-nav-space));
+}
+
+/* Keep the match name centered with enough room beside the back button. */
+uni-page:has(.score-page) > uni-page-head .uni-page-head-bd {
+  left: 36px;
+  right: 36px;
+}
+
+uni-page-body .home-page > .entry-list {
+  width: min(82%, 320px);
+  margin-inline: auto;
+  gap: 14px;
+}
+
+.home-page > .entry-list > .entry-card {
+  box-sizing: border-box;
+  min-height: 56px;
+  padding: 12px 14px;
+}

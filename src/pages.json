@@ -1,0 +1,33 @@
+{
+  "pages": [
+    {
+      "path": "pages/index/index",
+      "style": {
+        "navigationBarTitleText": "",
+        "navigationBarBackgroundColor": "#f7f8fa",
+        "backgroundColor": "#f7f8fa",
+        "backgroundColorTop": "#f7f8fa",
+        "backgroundColorBottom": "#f7f8fa"
+      }
+    },
+    {
+      "path": "pages/scoreboard/index",
+      "style": {
+        "navigationBarTitleText": "赛事计分"
+      }
+    },
+    {
+      "path": "pages/history/index",
+      "style": {
+        "navigationBarTitleText": ""
+      }
+    }
+  ],
+  "globalStyle": {
+    "backgroundColor": "#ffffff",
+    "navigationBarBackgroundColor": "#ffffff",
+    "navigationBarTextStyle": "black",
+    "navigationStyle": "default",
+    "enablePullDownRefresh": false
+  }
+}

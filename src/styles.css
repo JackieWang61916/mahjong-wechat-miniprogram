@@ -1,0 +1,22 @@
+:root, page {
+  color-scheme: light;
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #f7f8fa;
+  color: #111827;
+  --ui-bg: #f7f8fa;
+  --ui-surface: #ffffff;
+  --ui-ink: #111827;
+  --ui-muted: #6b7280;
+  --ui-line: #e5e7eb;
+  --ui-accent: #0f766e;
+  --ui-accent-soft: #ecfdf5;
+  --ui-danger: #b91c1c;
+  --bottom-nav-height: 46px;
+  --bottom-nav-offset: calc(2px + env(safe-area-inset-bottom, 0px));
+  --bottom-nav-space: calc(var(--bottom-nav-height) + var(--bottom-nav-offset) + 4px);
+}
+
+html, body, #app, page { width: 100%; min-height: 100%; margin: 0; padding: 0; overflow-x: hidden; }
+page { background: var(--ui-bg); }
+button, input, picker { font-family: inherit; }
+button::after { border: 0; }

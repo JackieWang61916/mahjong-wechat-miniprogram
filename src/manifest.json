@@ -1,0 +1,31 @@
+{
+  "name": "国标麻将计分器",
+  "appid": "__UNI__MCRMAHJONG",
+  "description": "国标麻将计分与牌型分析工具",
+  "versionName": "0.1.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "h5": {
+    "title": "国标麻将计分器",
+    "router": {
+      "mode": "hash"
+    }
+  },
+  "app-plus": {
+    "screenOrientation": "portrait-primary",
+    "safearea": {
+      "background": "#f7fbfa",
+      "bottom": {
+        "offset": "none"
+      }
+    }
+  },
+  "mp-weixin": {
+    "appid": "touristappid",
+    "lazyCodeLoading": "requiredComponents",
+    "setting": {
+      "urlCheck": false
+    },
+    "usingComponents": true
+  }
+}

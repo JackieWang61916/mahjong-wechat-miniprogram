@@ -1,0 +1,15 @@
+.DS_Store
+/.idea/
+/node_modules/
+/dist/
+/packages/*/node_modules/
+/project.config.json
+/project.private.config.json
+.env
+.env.*
+!.env.example
+*.apk
+*.aab
+*.idsig
+*.keystore
+*.jks
