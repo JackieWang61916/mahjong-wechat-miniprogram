@@ -14,7 +14,7 @@ if (typeof appId !== 'string' || !/^wx[\da-f]{16}$/.test(appId)) {
 
 const functionFiles = [
   'config.json', 'index.js', 'package.json', 'package-lock.json',
-  'personal-backup.cjs', 'repository.cjs', 'room-avatar.cjs', 'room-code.cjs', 'service.cjs',
+  'history.cjs', 'personal-backup.cjs', 'repository.cjs', 'room-avatar.cjs', 'room-code.cjs', 'service.cjs',
 ]
 const scoringFiles = ['fans.js', 'matches.js']
 

@@ -144,12 +144,18 @@ test('删除后重新备份的同版本对局受原备份时间保护', async ()
 test('个人备份写入保留环境集合前缀并使用事务文档操作', async () => {
   const items = new Map()
   const collections = []
+  let revisionReads = 0
   const tx = {
     collection(name) {
       collections.push(name)
       return {
         doc(id) {
           return {
+            field(fields) {
+              assert.deepEqual(fields, { appId: true, ownerOpenId: true, version: true, backedUpAt: true })
+              revisionReads++
+              return this
+            },
             async get() {
               return { data: items.has(id) ? { ...items.get(id), _id: id } : null }
             },
@@ -175,5 +181,22 @@ test('个人备份写入保留环境集合前缀并使用事务文档操作', as
   assert.equal(isPersonalBackupAction('deletePersonal'), true)
   assert.deepEqual(await service({ action: 'deletePersonal', items: [backupRef(renamed.data)] }, actor), { ok: true, data: { deleted: 1 } })
   assert.deepEqual([...new Set(collections)], ['prod_personal_matches'])
+  assert.equal(revisionReads, 1)
+  assert.equal(items.size, 0)
+})
+
+test('满批删除在最后一条发生冲突时保留整批，重试时跳过已删除项', async () => {
+  const { send, items } = fixture()
+  const refs = []
+  for (let i = 0; i < 20; i++) {
+    const saved = await send('backupPersonal', { match: newMatch('batch-' + i) })
+    refs.push(backupRef(saved.data))
+  }
+  const latest = await send('renamePersonal', { ...refs[19], name: '新版本' })
+  assert.equal((await send('deletePersonal', { items: refs })).code, 'CONFLICT')
+  assert.equal(items.size, 20)
+  refs[19] = backupRef(latest.data)
+  await send('deletePersonal', { items: [refs[0]] })
+  assert.deepEqual(await send('deletePersonal', { items: refs }), { ok: true, data: { deleted: 19 } })
   assert.equal(items.size, 0)
 })

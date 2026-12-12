@@ -3,6 +3,7 @@ const { createCloudRepository, purgeExpired } = require('./repository.cjs')
 const { createRoomService } = require('./service.cjs')
 const { createPersonalBackupRepository, createPersonalBackupService, isPersonalBackupAction } = require('./personal-backup.cjs')
 const deployment = require('./deployment.cjs')
+const { historyPage } = require('./history.cjs')
 const rules = require('./scoring/matches.js')
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
@@ -40,6 +41,7 @@ exports.main = async (event) => {
   }
   try {
     const actor = { appId: wxContext.APPID, openId: wxContext.OPENID }
+    if (event?.action === 'historyPage') return await historyPage(db, deployment.collectionPrefix, event, actor)
     const handler = isPersonalBackupAction(event?.action) ? handlePersonalBackup : handleRoom
     const input = deployment.roomCodeVersion && event?.action === 'getRoomCode'
       ? { ...event, envVersion: deployment.roomCodeVersion }

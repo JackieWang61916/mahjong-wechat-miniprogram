@@ -15,6 +15,7 @@ const token = ref('')
 const scene = ref('')
 const hasInvite = computed(() => Boolean(token.value || scene.value))
 const busy = ref(false)
+const checkingInvite = ref(false)
 const opening = ref(false)
 const errorMessage = ref('')
 let disposed = false
@@ -28,7 +29,7 @@ onLoad((options) => {
       return
     }
     scene.value = code
-    void initializeInvite()
+    void resumeRoom(true)
     return
   }
   roomId.value = options?.roomId ?? ''
@@ -37,7 +38,7 @@ onLoad((options) => {
     errorMessage.value = '邀请缺少房间信息，请让房主重新发送。'
     return
   }
-  void initializeInvite()
+  void resumeRoom(true)
 })
 
 onUnload(() => { disposed = true })
@@ -47,32 +48,21 @@ function updateNickname(value: string) {
   name.value = value
 }
 
-async function initializeInvite() {
+async function readInvite() {
   if (scene.value && !roomId.value) {
-    if (busy.value || opening.value) return
-    busy.value = true
-    errorMessage.value = ''
-    try {
-      const result = await callRoom('resolveRoomCode', { scene: scene.value })
-      if (disposed) return
-      roomId.value = result.roomId
-    } catch (error) {
-      if (!disposed) errorMessage.value = getRoomMessage(error)
-      return
-    } finally {
-      busy.value = false
-    }
+    const result = await callRoom('resolveRoomCode', { scene: scene.value, preflight: true })
+    if (disposed) return
+    roomId.value = result.roomId
+    // Older functions only resolve the room ID and still need a separate seat check.
+    if (result.snapshot !== undefined) return result
   }
-  const alreadySeated = await resumeRoom(true)
-  if (alreadySeated || !hasInvite.value || disposed) return
-  try {
-    const saved = await callRoom('getProfile', {})
-    if (disposed || opening.value) return
-    profile.value = saved
-    if (!nicknameEdited) name.value = saved?.nickname ?? ''
-  } catch {
-    // Account profile lookup is optional here, so an invite still works without a saved profile.
-  }
+  return callRoom('get', { roomId: roomId.value, ...(token.value ? { inviteToken: token.value } : {}) })
+}
+
+function applyProfile(saved: RoomProfile | null) {
+  if (disposed || opening.value) return
+  profile.value = saved
+  if (!nicknameEdited) name.value = saved?.nickname ?? ''
 }
 
 function goToRooms() {
@@ -91,23 +81,27 @@ function openRoom(snapshot: RoomSnapshot) {
   })
 }
 
-async function resumeRoom(silent = false) {
-  if (!roomId.value || busy.value || opening.value) return false
+async function resumeRoom(preflight = false) {
+  if (busy.value || opening.value || disposed) return
   errorMessage.value = ''
   busy.value = true
+  checkingInvite.value = preflight
   try {
-    const result = await callRoom('get', { roomId: roomId.value })
-    if (result.snapshot) {
-      openRoom(result.snapshot)
-      return true
-    }
+    const result = preflight ? await readInvite() : await callRoom('get', { roomId: roomId.value })
+    if (result?.snapshot) openRoom(result.snapshot)
+    else if (result?.profile) applyProfile(result.profile)
   } catch (error) {
-    const openInvitation = silent && hasInvite.value && error instanceof RoomError && error.code === 'FORBIDDEN'
-    if (!disposed && !openInvitation) errorMessage.value = getRoomMessage(error)
+    if (disposed) return
+    if (preflight && roomId.value && hasInvite.value && error instanceof RoomError && error.code === 'FORBIDDEN') {
+      // Older functions reject non-members. Keep manual entry available while prefilling.
+      void callRoom('getProfile', {}).then(applyProfile).catch(() => {})
+    } else {
+      errorMessage.value = getRoomMessage(error)
+    }
   } finally {
     busy.value = false
+    checkingInvite.value = false
   }
-  return false
 }
 
 async function joinRoom() {
@@ -142,7 +136,7 @@ async function joinRoom() {
 
     <view v-if="roomId && hasInvite" class="room-entry-panel">
       <RoomProfileFields :nickname="name" v-model:avatar="pickedAvatar" v-model:preparing="avatarPreparing"
-        :saved-avatar-url="profile?.avatarUrl" :disabled="busy || opening"
+        :saved-avatar-url="profile?.avatarUrl" :disabled="(busy && !checkingInvite) || opening"
         @update:nickname="updateNickname" @confirm="joinRoom" />
       <text class="room-meta invite-profile-note">加入后会保存你的昵称和所选头像，头像选填并向本房间的选手展示。</text>
       <button class="room-button primary full" :loading="busy" :disabled="busy || opening || avatarPreparing" @tap="joinRoom">加入房间</button>
@@ -153,7 +147,7 @@ async function joinRoom() {
       <text v-if="errorMessage" class="room-error">{{ errorMessage }}</text>
       <text v-else-if="scene" class="room-meta">正在读取房间码…</text>
       <text v-else class="room-meta">{{ roomId ? '正在校验你的座位…' : '请通过房间码或邀请卡进入。' }}</text>
-      <button v-if="scene && !roomId && errorMessage" class="room-button primary full" :disabled="busy" @tap="initializeInvite">重新读取房间码</button>
+      <button v-if="scene && !roomId && errorMessage" class="room-button primary full" :disabled="busy" @tap="resumeRoom(true)">重新读取房间码</button>
       <button v-if="roomId" class="room-button primary full" :loading="busy" :disabled="busy || opening" @tap="resumeRoom()">重试校验座位</button>
     </view>
 

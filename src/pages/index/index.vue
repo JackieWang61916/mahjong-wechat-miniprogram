@@ -5,12 +5,11 @@ import BottomNav from '../../components/BottomNav.vue'
 import { masterIcons } from '../../assets/master-icons'
 import { useLanguage } from '../../adapters/language'
 import { getAppShareMessage, openNewMatch, openSection } from '../../adapters/navigation'
-import { loadMatches } from '../../adapters/storage'
-import type { MatchRecord } from '../../core/matches'
+import { loadMatchCount } from '../../adapters/storage'
 
 const { tr, toggleLanguage } = useLanguage()
-const matches = ref<MatchRecord[]>([])
-onShow(() => { matches.value = loadMatches() })
+const matchCount = ref(0)
+onShow(() => { matchCount.value = loadMatchCount() })
 // #ifdef MP-WEIXIN
 onShareAppMessage(getAppShareMessage)
 // #endif
@@ -31,7 +30,7 @@ onShareAppMessage(getAppShareMessage)
       <button class="entry-card" @tap="openSection('history')">
         <view class="entry-icon entry-icon-dark"><image class="entry-symbol" :src="masterIcons.historyLight" mode="aspectFit" aria-hidden="true" /></view>
         <view class="entry-copy"><text class="entry-title">{{ tr('历史对局', 'Match history') }}</text></view>
-        <text class="history-count">{{ matches.length }}</text>
+        <text class="history-count">{{ matchCount }}</text>
         <image class="arrow" :src="masterIcons.chevron" mode="aspectFit" aria-hidden="true" />
       </button>
       <!-- #ifdef MP-WEIXIN -->

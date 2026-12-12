@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { onHide, onShow, onUnload } from '@dcloudio/uni-app'
 import { formatTimestamp, WINDS } from '../../core/matches'
 import { callRoom, getRoomMessage, makeOperationId, RoomError } from '../../room/client'
-import type { RoomActions, RoomAvatar, RoomProfile, RoomSnapshot } from '../../room/types'
+import type { RoomActions, RoomAvatar, RoomListItem, RoomProfile } from '../../room/types'
 import RoomProfileFields from './RoomProfileFields.vue'
 import { ROOM_JOIN_PAGE, roomCodeFromScanPath, roomPagePath } from './page-path'
 
@@ -11,7 +11,7 @@ const name = ref('')
 const profile = ref<RoomProfile | null>(null)
 const avatar = ref<RoomAvatar>()
 const avatarPreparing = ref(false)
-const rooms = ref<RoomSnapshot[]>([])
+const rooms = ref<RoomListItem[]>([])
 const listLoading = ref(false)
 const creating = ref(false)
 const opening = ref(false)
@@ -41,7 +41,7 @@ const managementActions = {
   finish: { label: '结束并保存', confirm: '结束后无法继续录分。已确认的盘分将保存，四位选手都能回看。', success: '对局已结束并保存' },
 }
 
-function managementAction(room: RoomSnapshot): ManagementAction | undefined {
+function managementAction(room: RoomListItem): ManagementAction | undefined {
   if (room.status === 'waiting') return room.owner ? 'dissolve' : 'leave'
   if (room.status === 'playing' && room.owner) return 'finish'
 }
@@ -92,7 +92,7 @@ async function refreshRooms() {
   listLoading.value = true
   listError.value = ''
   try {
-    const result = await callRoom('list', {})
+    const result = await callRoom('list', { summary: true })
     if (request !== listRequest) return
     rooms.value = result
     for (const [roomId, pending] of pendingManagement) {
@@ -109,7 +109,7 @@ async function refreshRooms() {
   }
 }
 
-function openRoom(room: RoomSnapshot) {
+function openRoom(room: RoomListItem) {
   if (!visible || opening.value || managing.value || scanning.value) return
   opening.value = true
   uni.navigateTo({
@@ -189,7 +189,7 @@ function confirmManagement(action: ManagementAction): Promise<boolean> {
   })
 }
 
-async function manageRoom(room: RoomSnapshot) {
+async function manageRoom(room: RoomListItem) {
   if (!visible || managing.value || creating.value || opening.value) return
   const { roomId } = room
   const pending = pendingManagement.get(roomId)
@@ -234,7 +234,7 @@ async function manageRoom(room: RoomSnapshot) {
   }
 }
 
-function roomNames(room: RoomSnapshot): string {
+function roomNames(room: RoomListItem): string {
   return [...room.members]
     .sort((left, right) => left.seat - right.seat)
     .map((member) => member.name)

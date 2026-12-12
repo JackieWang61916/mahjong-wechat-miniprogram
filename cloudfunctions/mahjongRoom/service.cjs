@@ -168,6 +168,18 @@ function unexpiredInvitation(invitation, credential, time) {
   return invitation?.expiresAt > time && invitation.digest === digest(credential)
 }
 
+function checkChatInvite(room, token, time) {
+  requireRoomCondition(!room.match && typeof token === 'string' && /^[a-f0-9]{48}$/.test(token) &&
+    unexpiredInvitation(room.invite, token, time),
+    'INVITE_EXPIRED', '邀请已失效，请联系房主重新邀请')
+}
+
+function availableSeat(room) {
+  const seat = room.seats.indexOf(null)
+  requireRoomCondition(seat >= 0, 'ROOM_FULL', '房间已经满员')
+  return seat
+}
+
 function cachedRoomCode(room, envVersion, time) {
   const code = room.qrInvite
   if (code?.envVersion === envVersion && code.expiresAt > time) {
@@ -229,6 +241,17 @@ function createRoomService(repository, rules, { now = Date.now, makeToken = () =
     })
   }
 
+  async function guestPreview(room, actor) {
+    availableSeat(room)
+    let profile = null
+    try {
+      profile = publicProfile(await repository.readProfile(profileId(actor)))
+    } catch {
+      // Prefill is optional. A failed profile lookup must not prevent manual entry.
+    }
+    return { snapshot: null, profile }
+  }
+
   async function resolveRoomCode(event, actor, time) {
     const { scene } = event
     requireRoomCondition(isScene(scene), 'INVALID', '房间码无效')
@@ -237,7 +260,11 @@ function createRoomService(repository, rules, { now = Date.now, makeToken = () =
     requireRoomCondition(matches.length === 1 && room.appId === actor.appId && !room.dissolvedAt && !room.match &&
       room.expiresAt > time && unexpiredInvitation(room.qrInvite, scene, time),
     'INVITE_EXPIRED', '房间码已失效，请联系房主重新生成')
-    return { roomId: room.roomId }
+    if (event.preflight !== true) return { roomId: room.roomId }
+    const preview = getMemberSeat(room, actor.openId) >= 0
+      ? { snapshot: snapshot(room, actor) }
+      : await guestPreview(room, actor)
+    return { roomId: room.roomId, ...preview }
   }
 
   async function create(event, actor, time) {
@@ -342,7 +369,8 @@ function createRoomService(repository, rules, { now = Date.now, makeToken = () =
   }
 
   async function getRoomView(event, actor, time) {
-    const room = await repository.read(event.roomId)
+    const withInvite = event.inviteToken !== undefined
+    const room = await repository.read(event.roomId, { view: true, withInvite })
     if (!room || (room.appId === actor.appId && !room.dissolvedAt && room.expiresAt <= time)) {
       const archive = await repository.readArchive(event.roomId)
       if (archive?.appId === actor.appId) {
@@ -351,7 +379,11 @@ function createRoomService(repository, rules, { now = Date.now, makeToken = () =
       }
     }
     validateRoom(room, actor, time)
-    requireRoomCondition(getMemberSeat(room, actor.openId) >= 0, 'FORBIDDEN', '你还没有加入这个房间')
+    if (getMemberSeat(room, actor.openId) < 0) {
+      requireRoomCondition(withInvite, 'FORBIDDEN', '你还没有加入这个房间')
+      checkChatInvite(room, event.inviteToken, time)
+      return guestPreview(room, actor)
+    }
     return { snapshot: event.knownVersion === room.version ? null : snapshot(room, actor) }
   }
 
@@ -395,7 +427,9 @@ function createRoomService(repository, rules, { now = Date.now, makeToken = () =
 
   async function change(event, actor, time) {
     return repository.transaction(async (tx) => {
-      const room = validateRoom(await tx.getRoom(event.roomId), actor, time)
+      const room = await tx.getRoom(event.roomId)
+      const checkedAt = event.action === 'join' ? now() : time
+      validateRoom(room, actor, checkedAt)
       const seat = getMemberSeat(room, actor.openId)
       if (event.action === 'join') {
         if (seat >= 0) return snapshot(room, actor)
@@ -403,18 +437,16 @@ function createRoomService(repository, rules, { now = Date.now, makeToken = () =
         const { scene, token } = event
         requireRoomCondition(scene === undefined || token === undefined, 'INVALID', '请使用一种入座邀请')
         if (scene !== undefined) {
-          requireRoomCondition(isScene(scene) && unexpiredInvitation(room.qrInvite, scene, now()),
+          requireRoomCondition(isScene(scene) && unexpiredInvitation(room.qrInvite, scene, checkedAt),
             'INVITE_EXPIRED', '房间码已失效，请联系房主重新生成')
         } else {
-          requireRoomCondition(typeof token === 'string' && /^[a-f0-9]{48}$/.test(token) && unexpiredInvitation(room.invite, token, time),
-            'INVITE_EXPIRED', '邀请已失效，请联系房主重新邀请')
+          checkChatInvite(room, token, checkedAt)
         }
-        const free = room.seats.indexOf(null)
-        requireRoomCondition(free >= 0, 'ROOM_FULL', '房间已经满员')
+        const free = availableSeat(room)
         const name = inputName(event.name)
         requireRoomCondition(!room.seats.some((member) => member?.name === name), 'INVALID', '请使用不同的称呼')
-        room.seats[free] = await newMember(tx, actor, name, event, time)
-        await saveRoom(tx, room, time)
+        room.seats[free] = await newMember(tx, actor, name, event, checkedAt)
+        await saveRoom(tx, room, checkedAt)
         return snapshot(room, actor)
       }
 
@@ -466,9 +498,17 @@ function createRoomService(repository, rules, { now = Date.now, makeToken = () =
         case 'create':
           data = await create(event, actor, time)
           break
-        case 'list':
-          data = (await repository.list(actor.appId, actor.openId, time)).map((room) => snapshot(room, actor, false))
+        case 'list': {
+          const summary = event.summary === true
+          const rooms = await repository.list(actor.appId, actor.openId, time, summary)
+          data = rooms.map((room) => {
+            const view = snapshot(room, actor, false)
+            if (!summary) return view
+            const { viewerKey, match, ...card } = view
+            return { ...card, match: match ? { name: match.name } : null }
+          })
           break
+        }
         case 'archiveList': {
           const { offset = 0 } = event
           requireRoomCondition(Number.isSafeInteger(offset) && offset >= 0, 'INVALID', '归档分页位置无效')

@@ -3,10 +3,12 @@ import { newMatchRecord, readMatchRecord, type MatchRecord } from '../core/match
 export const MATCH_STORAGE_KEY = 'mcr-scoreboard-matches'
 const TEST_MATCH_STORAGE_KEY = 'mcr-scoreboard-matches-test'
 const NAV_COLLAPSED_KEY = 'mcr-bottom-nav-collapsed'
-let simulatorMatches: MatchRecord[] = []
+type StoredMatch = { id?: unknown }
+let simulatorMatches: StoredMatch[] = []
 
-function matchStorageKey(): string {
+function matchStorageKey(): string | undefined {
   // #ifdef MP-WEIXIN
+  if (isWechatSimulator()) return
   const account = uni.getAccountInfoSync?.()
   const envVersion = account?.miniProgram?.envVersion
   if (envVersion === 'develop' || envVersion === 'trial') return TEST_MATCH_STORAGE_KEY
@@ -35,25 +37,54 @@ export function emptyMatch(now = Date.now()): MatchRecord {
   return newMatchRecord(id, now)
 }
 
+function storedMatches(key: string | undefined): unknown[] {
+  const saved: unknown = key === undefined ? simulatorMatches : uni.getStorageSync(key)
+  return Array.isArray(saved) ? saved : []
+}
+
+// Same top-level acceptance rule as readMatchRecord, without reading any rounds.
+function isStoredMatch(value: unknown): value is StoredMatch {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function loadMatchCount(): number {
+  let count = 0
+  for (const value of storedMatches(matchStorageKey())) {
+    if (isStoredMatch(value)) count++
+  }
+  return count
+}
+
 export function loadMatches(): MatchRecord[] {
-  const saved: unknown = isWechatSimulator() ? simulatorMatches : uni.getStorageSync(matchStorageKey())
-  if (!Array.isArray(saved)) return []
   const matches: MatchRecord[] = []
-  saved.forEach((value, index) => {
+  storedMatches(matchStorageKey()).forEach((value, index) => {
     const record = readMatchRecord(value, `legacy-${index}`)
     if (record) matches.push(record)
   })
   return matches
 }
 
-export function saveMatches(matches: MatchRecord[]): void {
-  const records: MatchRecord[] = JSON.parse(JSON.stringify(matches))
-  if (isWechatSimulator()) {
+function matchesForEdit(key: string | undefined): StoredMatch[] {
+  const matches: StoredMatch[] = []
+  storedMatches(key).forEach((value, index) => {
+    if (!isStoredMatch(value)) return
+    // Pin fallback IDs before filtering or inserting changes the original positions.
+    matches.push(typeof value.id === 'string' && value.id ? value : { ...value, id: `legacy-${index}` })
+  })
+  return matches
+}
+
+function writeMatches(key: string | undefined, records: StoredMatch[]): void {
+  if (key === undefined) {
     // Simulator matches last only until the current app runtime is restarted.
     simulatorMatches = records
     return
   }
-  uni.setStorageSync(matchStorageKey(), records)
+  uni.setStorageSync(key, records)
+}
+
+export function saveMatches(matches: MatchRecord[]): void {
+  writeMatches(matchStorageKey(), JSON.parse(JSON.stringify(matches)))
 }
 
 export function createMatch(): MatchRecord {
@@ -63,15 +94,18 @@ export function createMatch(): MatchRecord {
 }
 
 export function updateMatch(match: MatchRecord): void {
-  const matches = loadMatches()
+  const key = matchStorageKey()
+  const matches = matchesForEdit(key)
   const index = matches.findIndex((item) => item.id === match.id)
-  if (index >= 0) matches[index] = match
-  else matches.unshift(match)
-  saveMatches(matches)
+  const snapshot: MatchRecord = JSON.parse(JSON.stringify(match))
+  if (index >= 0) matches[index] = snapshot
+  else matches.unshift(snapshot)
+  writeMatches(key, matches)
 }
 
 export function deleteMatch(id: string): void {
-  saveMatches(loadMatches().filter((match) => match.id !== id))
+  const key = matchStorageKey()
+  writeMatches(key, matchesForEdit(key).filter((match) => match.id !== id))
 }
 
 export function loadNavCollapsed(): boolean {

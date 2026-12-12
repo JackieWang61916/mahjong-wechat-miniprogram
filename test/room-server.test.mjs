@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { after, test } from 'node:test'
 import { createServer } from 'vite'
+import { createCloudRepository } from '../cloudfunctions/mahjongRoom/repository.cjs'
 import { createRoomService } from '../cloudfunctions/mahjongRoom/service.cjs'
 
 const vite = await createServer({
@@ -102,7 +103,7 @@ function fixture({ generateRoomCode } = {}) {
     })
   }
   return {
-    call, raw, reject, waiting, playing,
+    call, raw, reject, waiting, playing, repository,
     readRoom: repository.read,
     readArchive: repository.readArchive,
     advance: (ms) => { now += ms },
@@ -116,6 +117,123 @@ function fixture({ generateRoomCode } = {}) {
 }
 
 const testRoomCode = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jSJkAAAAASUVORK5CYII=', 'base64')
+
+test('扫码和聊天预检各只查一次房间，只向新选手预填本人资料，已有座位直接恢复', async (t) => {
+  let scene
+  const { call, raw, reject, waiting, repository } = fixture({
+    generateRoomCode: async (request) => { scene = request.scene; return testRoomCode },
+  })
+  const { room: { roomId }, token } = await waiting()
+  const code = await call('host-secret', 'getRoomCode', { roomId, envVersion: 'trial' })
+  const profile = await call('guest', 'saveProfile', { nickname: '小南', avatar: pngAvatar })
+  const find = t.mock.method(repository, 'findRoomsByCode')
+  const read = t.mock.method(repository, 'read')
+  const lookup = t.mock.method(repository, 'readProfile')
+  const scan = { scene, preflight: true, openId: 'host-secret' }
+  const card = { roomId, inviteToken: token, openId: 'host-secret' }
+  assert.deepEqual(await call('guest', 'resolveRoomCode', scan), { roomId, snapshot: null, profile })
+  assert.equal(find.mock.callCount(), 1)
+  assert.equal(read.mock.callCount(), 0)
+  assert.deepEqual(await call('guest', 'get', card), { snapshot: null, profile })
+  assert.equal(read.mock.callCount(), 1)
+  assert.equal(lookup.mock.callCount(), 2)
+
+  await reject('guest', 'get', { ...card, inviteToken: '0'.repeat(48) }, 'INVITE_EXPIRED')
+  await reject('guest', 'get', { roomId }, 'FORBIDDEN')
+  assert.equal((await raw('guest', 'resolveRoomCode', scan, 'other-app')).ok, false)
+  assert.equal((await raw('guest', 'get', card, 'other-app')).ok, false)
+  const seated = await call('guest', 'join', { roomId, scene, name: '南家' })
+  assert.deepEqual(await call('guest', 'resolveRoomCode', scan), { roomId, snapshot: seated })
+  assert.deepEqual(await call('guest', 'get', { ...card, inviteToken: 'expired' }), { snapshot: seated })
+  assert.equal(lookup.mock.callCount(), 2)
+  assert.ok(!JSON.stringify(seated).includes(code.imageUrl))
+  assert.equal(seated.qrExpiresAt, undefined)
+})
+
+test('预检时资料读取失败仍可手动加入，满员和到期均由入座事务重新检查', async (t) => {
+  let scene
+  const { call, raw, reject, waiting, advance, repository } = fixture({
+    generateRoomCode: async (request) => { scene = request.scene; return testRoomCode },
+  })
+  const { room: { roomId }, token } = await waiting()
+  await call('host-secret', 'getRoomCode', { roomId, envVersion: 'trial' })
+  const lookup = t.mock.method(repository, 'readProfile', async () => { throw new Error('资料读取失败') })
+  const scan = { scene, preflight: true }
+  const card = { roomId, inviteToken: token }
+  assert.deepEqual(await call('guest', 'resolveRoomCode', scan), { roomId, snapshot: null, profile: null })
+  assert.deepEqual(await call('fifth', 'get', card), { snapshot: null, profile: null })
+  const joined = await call('guest', 'join', { roomId, scene, name: '南家', saveProfile: true })
+  assert.equal(joined.viewerSeat, 1)
+  await call('west', 'join', { roomId, token, name: '西家' })
+  await call('north', 'join', { roomId, token, name: '北家' })
+  await reject('fifth', 'join', { roomId, token, name: '第五人' }, 'ROOM_FULL')
+  await reject('fifth', 'get', card, 'ROOM_FULL')
+  await reject('fifth', 'resolveRoomCode', scan, 'ROOM_FULL')
+  assert.equal(lookup.mock.callCount(), 2)
+
+  const delayed = raw('fifth', 'join', { roomId, token, name: '第五人' })
+  advance(30 * 60 * 1000)
+  assert.equal((await delayed).code, 'INVITE_EXPIRED')
+  await reject('fifth', 'get', card, 'INVITE_EXPIRED')
+  await reject('fifth', 'resolveRoomCode', scan, 'INVITE_EXPIRED')
+  assert.equal((await call('guest', 'get', card)).snapshot.viewerSeat, 1)
+})
+
+test('房间摘要保留卡片、管理和换座字段，旧版列表与详情继续提供盘分', async () => {
+  const { call, waiting } = fixture()
+  const { room: { roomId }, token } = await waiting()
+  const checkCard = async (status) => {
+    const [legacy] = await call('south', 'list')
+    const [card] = await call('south', 'list', { summary: true })
+    const { viewerKey, match, ...rest } = legacy
+    assert.deepEqual(card, { ...rest, match: match && { name: match.name } })
+    assert.equal(card.status, status)
+    assert.equal(card.viewerSeat, 3)
+    assert.deepEqual((await call('south', 'get', { roomId })).snapshot.match, match)
+    return card.version
+  }
+  const guest = await call('south', 'join', { roomId, token, name: '南家' })
+  await call('host-secret', 'seat', { roomId, expectedVersion: guest.version, from: 1, to: 3 })
+  await checkCard('waiting')
+  await call('west', 'join', { roomId, token, name: '西家' })
+  const full = await call('north', 'join', { roomId, token, name: '北家' })
+  const playing = await call('host-secret', 'start', { roomId, operationId: 'start', expectedVersion: full.version })
+  await call('host-secret', 'record', {
+    roomId, index: 0, draft: { ...rules.emptyRound(), draw: true }, operationId: 'record', expectedVersion: playing.version,
+  })
+  const expectedVersion = await checkCard('playing')
+  await call('host-secret', 'finish', { roomId, expectedVersion, operationId: 'finish' })
+  await checkCard('finished')
+})
+
+test('房间查询投影保留扫码鉴权、头像和到期信号，只有出码读取完整图片', async () => {
+  const fields = []
+  const query = {
+    doc() { return this }, where() { return this }, orderBy() { return this }, limit() { return this },
+    field(value) { fields.push(value); return this },
+    async get() { return { data: [] } },
+  }
+  const rooms = createCloudRepository({ collection: () => query, command: { in: () => {}, gt: () => {} } })
+  await rooms.read('room')
+  assert.equal(fields.length, 0)
+  await rooms.read('room', { view: true })
+  await rooms.read('room', { view: true, withInvite: true })
+  await rooms.findRoomsByCode('app', 'digest')
+  await rooms.list('app', 'owner', 0, true)
+  await rooms.list('app', 'owner', 0)
+  const [poll, chat, scan, summary, legacy] = fields
+  for (const field of [poll, chat, scan]) {
+    assert.ok(field.appId && field.seats && field.match && field.dissolvedAt && field.expiresAt)
+    assert.ok(field['qrInvite.expiresAt'] && !field.qrInvite && !field['qrInvite.imageUrl'])
+  }
+  assert.ok(chat.invite && !poll.invite && scan['qrInvite.digest'])
+  assert.equal(summary['match.records'], false)
+  assert.equal(legacy['match.records'], undefined)
+  for (const field of [summary, legacy]) {
+    assert.equal(field.qrInvite, false)
+    assert.equal(field['seats.avatarUrl'], false)
+  }
+})
 
 test('微信认证未完成时提示原因，原邀请卡仍可用', async () => {
   const { call, reject, waiting, readRoom } = fixture({
@@ -321,6 +439,8 @@ test('未开局成员退出只释放自己的席位，并让原邀请失效', as
   await reject('south-secret', 'leave', { ...leave, expectedVersion: room.version }, 'CONFLICT')
   assert.deepEqual(await call('south-secret', 'leave', leave), { roomId })
   assert.deepEqual(await call('south-secret', 'list'), [])
+  await reject('south-secret', 'get', { roomId, knownVersion: leave.expectedVersion + 1 }, 'FORBIDDEN')
+  await reject('south-secret', 'get', { roomId, inviteToken: token }, 'INVITE_EXPIRED')
   await reject('south-secret', 'join', { roomId, token, name: '南家' }, 'INVITE_EXPIRED')
   const again = await call('host-secret', 'invite', { roomId })
   const rejoined = await call('south-secret', 'join', { roomId, token: again.token, name: '南家' })
@@ -371,6 +491,9 @@ test('提前结束时原子归档已确认比分，过期后只有原成员可�
   assert.deepEqual(await call('south-secret', 'archiveList', { offset: 1 }), [])
   await reject('south-secret', 'archiveList', { offset: -1 }, 'INVALID')
   advance(7 * day + 1)
+  const oldCard = { roomId, inviteToken: '0'.repeat(48) }
+  const archivedView = await call('south-secret', 'get', oldCard)
+  await reject('outsider', 'get', oldCard, 'FORBIDDEN')
   purgeRooms()
   const [archive] = await call('south-secret', 'archiveList')
   assert.equal(archive.archived, true)
@@ -378,6 +501,7 @@ test('提前结束时原子归档已确认比分，过期后只有原成员可�
   assert.equal(archive.viewerSeat, 1)
   assert.equal(archive.expiresAt, 0)
   assert.deepEqual(archive.match, finished.match)
+  assert.deepEqual(archivedView, { snapshot: archive })
   assert.deepEqual(await call('south-secret', 'get', { roomId }), { snapshot: archive })
   assert.deepEqual(await call('south-secret', 'get', { roomId, knownVersion: archive.version }), { snapshot: null })
   await reject('outsider', 'get', { roomId }, 'FORBIDDEN')

@@ -1,10 +1,9 @@
 const { createHash } = require('node:crypto')
 
-const COLLECTION = 'personal_matches'
-const PAGE_SIZE = 20
+const { PERSONAL_COLLECTION, PERSONAL_CURSOR, PAGE_SIZE, describeBackup: describe } = require('./history.cjs')
 const DELETE_LIMIT = 20
+const REVISION_FIELDS = { appId: true, ownerOpenId: true, version: true, backedUpAt: true }
 const PERSONAL_ACTIONS = new Set(['backupPersonal', 'getPersonal', 'listPersonal', 'renamePersonal', 'deletePersonal'])
-const CURSOR_FORMAT = /^\d{16}:[a-f0-9]{32}$/
 
 class BackupError extends Error {
   constructor(code, message) {
@@ -54,10 +53,6 @@ function checkedMatch(value, rules) {
 
 function documentId(actor, id) {
   return createHash('sha256').update(JSON.stringify([actor.appId, actor.openId, id])).digest('hex').slice(0, 32)
-}
-
-function describe(backup) {
-  return { match: backup.match, version: backup.version, backedUpAt: backup.backedUpAt }
 }
 
 function verifyOwner(backup, actor) {
@@ -125,7 +120,7 @@ function createPersonalBackupService(repository, rules, now = Date.now) {
       const ids = []
       for (const reference of references) {
         const id = documentId(actor, reference.matchId)
-        const prior = await tx.read(id)
+        const prior = await tx.read(id, REVISION_FIELDS)
         verifyOwner(prior, actor)
         if (!prior) continue
         verifyVersion(prior, reference)
@@ -158,7 +153,7 @@ function createPersonalBackupService(repository, rules, now = Date.now) {
         }
         case 'listPersonal': {
           const cursor = input.cursor
-          check(cursor === undefined || (typeof cursor === 'string' && CURSOR_FORMAT.test(cursor)), 'INVALID', '备份列表页码无效')
+          check(cursor === undefined || (typeof cursor === 'string' && PERSONAL_CURSOR.test(cursor)), 'INVALID', '备份列表页码无效')
           const page = await repository.list(actor.appId, actor.openId, cursor, PAGE_SIZE + 1)
           const items = page.slice(0, PAGE_SIZE)
           data = { items: items.map(describe) }
@@ -177,9 +172,13 @@ function createPersonalBackupService(repository, rules, now = Date.now) {
 }
 
 function createPersonalBackupRepository(db, collectionPrefix = '') {
-  const collection = collectionPrefix + COLLECTION
+  const collection = collectionPrefix + PERSONAL_COLLECTION
   const document = (database, id) => database.collection(collection).doc(id)
-  const read = async (database, id) => (await document(database, id).get()).data
+  async function read(database, id, fields) {
+    const doc = document(database, id)
+    const query = fields ? doc.field(fields) : doc
+    return (await query.get()).data
+  }
   return {
     read: (id) => read(db, id),
     async list(appId, ownerOpenId, cursor, limit) {
@@ -190,7 +189,7 @@ function createPersonalBackupRepository(db, collectionPrefix = '') {
     },
     transaction(callback) {
       return db.runTransaction((tx) => callback({
-        read: (id) => read(tx, id),
+        read: (id, fields) => read(tx, id, fields),
         save: (id, { _id, ...data }) => document(tx, id).set({ data }),
         remove: (id) => document(tx, id).remove(),
       }))

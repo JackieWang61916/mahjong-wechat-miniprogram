@@ -37,6 +37,15 @@ export interface RoomSnapshot {
   archived?: true
 }
 
+export type RoomListItem = Omit<RoomSnapshot, 'viewerKey' | 'match'> & {
+  match: Pick<MatchRecord, 'name'> | null
+}
+
+interface RoomView {
+  snapshot: RoomSnapshot | null
+  profile?: RoomProfile | null
+}
+
 interface VersionedRoom {
   roomId: string
   expectedVersion: number
@@ -58,15 +67,21 @@ export interface PersonalBackupRevision {
   backedUpAt: number
 }
 
+export interface ArchiveSummary {
+  roomId: string
+  status: 'finished'
+  match: Pick<MatchRecord, 'name' | 'names' | 'createdAt' | 'startTime' | 'endTime'> & { roundCount: number }
+}
+
 export interface RoomActions {
   getProfile: { input: Record<string, never>; output: RoomProfile | null }
   saveProfile: { input: { nickname: string; avatar?: RoomAvatar }; output: RoomProfile }
   create: { input: { name: string; operationId: string } & RoomProfileChoice; output: RoomSnapshot }
-  list: { input: Record<string, never>; output: RoomSnapshot[] }
-  get: { input: { roomId: string; knownVersion?: number }; output: { snapshot: RoomSnapshot | null } }
+  list: { input: { summary?: true }; output: RoomListItem[] }
+  get: { input: { roomId: string; knownVersion?: number; inviteToken?: string }; output: RoomView }
   join: { input: { roomId: string; token?: string; scene?: string; name?: string } & RoomProfileChoice; output: RoomSnapshot }
   getRoomCode: { input: { roomId: string; envVersion: RoomCodeVersion }; output: RoomCode }
-  resolveRoomCode: { input: { scene: string }; output: { roomId: string } }
+  resolveRoomCode: { input: { scene: string; preflight?: true }; output: { roomId: string } & Partial<RoomView> }
   setAvatar: { input: { roomId: string; avatar: RoomAvatar }; output: RoomSnapshot }
   invite: { input: { roomId: string }; output: { token: string; expiresAt: number; snapshot: RoomSnapshot } }
   seat: { input: VersionedRoom & { from: number; to: number }; output: RoomSnapshot }
@@ -80,6 +95,11 @@ export interface RoomActions {
     output: RoomSnapshot
   }
   archiveList: { input: { offset?: number }; output: RoomSnapshot[] }
+  historyPage: {
+    input: { kind: 'personal' | 'archive'; cursor?: string; date?: string; player?: string }
+    output: { kind: 'personal'; items: PersonalMatchBackup[]; nextCursor?: string }
+      | { kind: 'archive'; items: ArchiveSummary[]; nextCursor?: string }
+  }
   hideArchive: { input: { roomId: string }; output: { hidden: true } }
   getPersonal: { input: { matchId: string }; output: PersonalMatchBackup | null }
   listPersonal: { input: { cursor?: string }; output: { items: PersonalMatchBackup[]; nextCursor?: string } }

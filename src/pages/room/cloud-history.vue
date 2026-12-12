@@ -1,48 +1,67 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { onHide, onShow, onUnload } from '@dcloudio/uni-app'
+import { computed, ref, shallowRef, triggerRef, type ShallowRef } from 'vue'
+import { onHide, onReachBottom, onShow, onUnload } from '@dcloudio/uni-app'
 import { showMessage } from '../../adapters/feedback'
 import { emptyMatch, loadMatches, updateMatch } from '../../adapters/storage'
 import { formatTimestamp, roundLabels, scoreSummary, WINDS, type MatchRecord } from '../../core/matches'
 import { callRoom, getRoomMessage, RoomError } from '../../room/client'
-import type { PersonalMatchBackup, RoomSnapshot } from '../../room/types'
+import type { ArchiveSummary, PersonalMatchBackup, RoomActions } from '../../room/types'
 import { roomPagePath } from './page-path'
 
-const active = ref<'personal' | 'archive'>('personal')
-const localMatches = ref<MatchRecord[]>([])
+type HistoryPage = RoomActions['historyPage']['output']
+type MatchInfo = Omit<ArchiveSummary['match'], 'roundCount'>
+const active = ref<HistoryPage['kind']>('personal')
+const localMatches = shallowRef<MatchRecord[]>([])
 const selectingLocal = ref(false)
-const personal = ref<PersonalMatchBackup[]>([])
-const archives = ref<RoomSnapshot[]>([])
+const personal = shallowRef<PersonalMatchBackup[]>([])
+const archives = shallowRef<ArchiveSummary[]>([])
 const expanded = ref('')
 const selectingBackups = ref(false)
-const selectedBackups = ref<PersonalMatchBackup[]>([])
+const selectedBackups = shallowRef<PersonalMatchBackup[]>([])
 const selectedIds = computed(() => selectedBackups.value.map((item) => item.match.id))
-const renamingBackup = ref<PersonalMatchBackup>()
+const renamingBackup = shallowRef<PersonalMatchBackup>()
 const renamingId = computed(() => renamingBackup.value?.match.id)
 const renameDraft = ref('')
 const renameError = ref('')
 const searchDate = ref('')
 const searchPlayer = ref('')
 const filter = ref({ date: '', player: '' })
-const personalLoading = ref(false)
-const archiveLoading = ref(false)
-const personalError = ref('')
-const archiveError = ref('')
+const loading = ref(false)
+const historyError = ref('')
 const localError = ref('')
 const saving = ref(false)
 const personalCursor = ref<string>()
-const archiveOffset = ref(0)
-const moreArchives = ref(false)
-const archivePageSize = 20
+const archiveCursor = ref<string>()
+const legacyPageSize = 20
 const deleteLimit = 20
+const displayBatch = 100
+const displayLimit = ref(displayBatch)
 const filtering = computed(() => Boolean(filter.value.date || filter.value.player))
-const searching = computed(() => filtering.value && (active.value === 'personal' ? personalLoading.value : archiveLoading.value))
-let personalRequest = 0
-let archiveRequest = 0
+const searching = computed(() => filtering.value && loading.value)
+let legacyHistory = false
+let historyRequest = 0
 let viewGeneration = 0
 let visible = false
 
+// uni-app 在数组缩短时重传整个数组。删除或重排后分批展示，保留缓存供离线查看。
+function displayed<T>(items: T[]) {
+  return items.slice(0, displayLimit.value)
+}
+
+const personalCards = computed(() => displayed(personal.value).map((backup) => ({
+  id: backup.match.id, backup, ...card(backup.match), time: dateLabel(backup.backedUpAt),
+})))
+const archiveCards = computed(() => displayed(archives.value).map((room) => ({
+  roomId: room.roomId, path: roomPagePath(room), ...card(room.match), time: dateLabel(room.match.endTime),
+})))
+
+onReachBottom(() => {
+  const items = active.value === 'personal' ? personal.value : archives.value
+  if (items.length >= displayLimit.value) displayLimit.value += displayBatch
+})
+
 const detail = computed(() => {
+  if (!expanded.value) return
   const match = personal.value.find((item) => item.match.id === expanded.value)?.match
   return match ? { match, scores: scoreSummary(match.records) } : undefined
 })
@@ -50,16 +69,14 @@ const detail = computed(() => {
 onShow(() => {
   visible = true
   viewGeneration++
-  refreshHistory()
+  void loadHistory()
   if (selectingLocal.value) readLocalMatches()
 })
 
 function invalidateView() {
   viewGeneration++
-  personalRequest++
-  archiveRequest++
-  personalLoading.value = false
-  archiveLoading.value = false
+  historyRequest++
+  loading.value = false
 }
 
 function leaveView() {
@@ -77,15 +94,10 @@ function selectTab(tab: typeof active.value) {
   endSelection()
   cancelRename()
   active.value = tab
-  refreshHistory()
+  refreshFromHeader()
 }
 
-function refreshHistory() {
-  if (active.value === 'personal') void loadPersonal()
-  else void loadArchives()
-}
-
-function matchDate(match: MatchRecord) {
+function matchDate(match: MatchInfo) {
   const timestamp = match.createdAt || match.startTime || match.endTime
   return timestamp > 0 ? formatTimestamp(timestamp).slice(0, 10) : ''
 }
@@ -105,13 +117,12 @@ function applySearch() {
   endSelection()
   cancelRename()
   expanded.value = ''
-  filter.value = { date: searchDate.value, player: searchPlayer.value.trim().toLowerCase() }
+  filter.value = { date: searchDate.value, player: searchPlayer.value.trim() }
   personal.value = []
   archives.value = []
   personalCursor.value = undefined
-  archiveOffset.value = 0
-  moreArchives.value = false
-  refreshHistory()
+  archiveCursor.value = undefined
+  refreshFromHeader()
 }
 
 function clearSearch() {
@@ -120,92 +131,105 @@ function clearSearch() {
   applySearch()
 }
 
-async function readHistoryPages<Item, Cursor>(
-  read: (cursor: Cursor) => Promise<{ items: Item[]; next?: Cursor }>,
-  cursor: Cursor,
-  accept: (item: Item) => boolean,
-  id: (item: Item) => string,
-  isCurrent: () => boolean,
-  scanAll: boolean,
-) {
-  const items = new Map<string, Item>()
-  while (isCurrent()) {
-    const result = await read(cursor)
-    if (!isCurrent()) return
-    for (const item of result.items) {
-      if (accept(item)) items.set(id(item), item)
+function refreshFromHeader() {
+  displayLimit.value = displayBatch
+  void loadHistory()
+}
+
+// 旧函数只支持个人游标和归档偏移量，筛选仍按原规则在本机执行。
+async function legacyPage(kind: HistoryPage['kind'], cursor: string | undefined, query: typeof filter.value): Promise<HistoryPage> {
+  const current = { ...query, player: query.player.toLowerCase() }
+  if (kind === 'personal') {
+    const page = await callRoom('listPersonal', cursor ? { cursor } : {})
+    return { kind, items: page.items.filter((item) => matchesFilter(item.match, current)), nextCursor: page.nextCursor }
+  }
+  const offset = Number(cursor || 0)
+  const rooms = await callRoom('archiveList', { offset })
+  const items: ArchiveSummary[] = []
+  for (const { roomId, match } of rooms) {
+    if (!match || !matchesFilter(match, current)) continue
+    const { name, names, createdAt, startTime, endTime, records } = match
+    items.push({ roomId, status: 'finished', match: { name, names, createdAt, startTime, endTime, roundCount: records.length } })
+  }
+  return { kind, items, nextCursor: rooms.length === legacyPageSize ? String(offset + rooms.length) : undefined }
+}
+
+function pageBuffer<T>(list: ShallowRef<T[]>, key: (item: T) => string, more: boolean) {
+  const rows = more ? list.value.slice() : []
+  const positions = new Map(rows.map((item, index) => [key(item), index]))
+  // 刷新时保留旧结果直至成功，断网仍可查看和恢复。新搜索可逐页显示。
+  const stream = !list.value.length
+  return (items: T[], done: boolean) => {
+    let changed = false
+    for (const item of items) {
+      const id = key(item)
+      const index = positions.get(id) ?? rows.length
+      if (more && index < list.value.length) continue
+      positions.set(id, index)
+      rows[index] = item
+      if (index < displayLimit.value) changed = true
     }
-    if (!scanAll || result.next === undefined) {
-      return { items: [...items.values()], next: result.next }
+    if (done || (stream && changed)) {
+      if (more) {
+        displayLimit.value = Math.max(displayLimit.value, rows.length)
+      } else if (!stream && displayLimit.value > displayBatch &&
+          (list.value.length !== rows.length || rows.some((item, i) => key(item) !== key(list.value[i])))) {
+        displayLimit.value = displayBatch
+      }
+      if (list.value === rows) triggerRef(list)
+      else list.value = rows
     }
-    if (result.next === cursor) throw new Error('History cursor did not advance')
-    cursor = result.next
+    return positions
   }
 }
 
-async function loadPersonal(more = false) {
-  if (more && (personalLoading.value || !personalCursor.value)) return
-  const request = ++personalRequest
+async function loadHistory(more = false): Promise<void> {
+  const kind = active.value
+  const isPersonal = kind === 'personal'
+  const next = isPersonal ? personalCursor : archiveCursor
+  if (more && (loading.value || !next.value)) return
+  const request = ++historyRequest
   const current = filter.value
-  personalLoading.value = true
-  personalError.value = ''
+  const scanAll = filtering.value
+  const appendPersonal = pageBuffer(personal, (item) => item.match.id, more && isPersonal)
+  const appendArchives = pageBuffer(archives, (room) => room.roomId, more && !isPersonal)
+  let cursor = more ? next.value : undefined
+  loading.value = true
+  historyError.value = ''
   try {
-    const result = await readHistoryPages(
-      async (cursor: string | undefined) => {
-        const page = await callRoom('listPersonal', cursor ? { cursor } : {})
-        return { items: page.items, next: page.nextCursor }
-      },
-      more ? personalCursor.value : undefined,
-      (item) => matchesFilter(item.match, current),
-      (item) => item.match.id,
-      () => request === personalRequest,
-      Boolean(current.date || current.player),
-    )
-    if (!result || request !== personalRequest) return
-    const loadedIds = new Set(personal.value.map((item) => item.match.id))
-    personal.value = more
-      ? [...personal.value, ...result.items.filter((item) => !loadedIds.has(item.match.id))]
-      : result.items
-    personalCursor.value = result.next
-    const currentIds = new Set(personal.value.map((item) => item.match.id))
-    selectedBackups.value = selectedBackups.value.filter((item) => currentIds.has(item.match.id))
-    if (renamingId.value && !currentIds.has(renamingId.value)) cancelRename()
+    while (request === historyRequest) {
+      const page = legacyHistory
+        ? await legacyPage(kind, cursor, current)
+        : await callRoom('historyPage', { kind, ...current, ...(cursor ? { cursor } : {}) })
+      if (request !== historyRequest) return
+      if (page.kind !== kind || (page.nextCursor && page.nextCursor === cursor)) throw new Error('Invalid history page')
+      const done = !scanAll || !page.nextCursor
+      if (page.kind === 'personal') {
+        const ids = appendPersonal(page.items, done)
+        if (done) {
+          selectedBackups.value = selectedBackups.value.filter((item) => ids.has(item.match.id))
+          if (renamingId.value && !ids.has(renamingId.value)) cancelRename()
+        }
+      } else {
+        appendArchives(page.items, done)
+      }
+      if (done) {
+        next.value = page.nextCursor
+        return
+      }
+      cursor = page.nextCursor
+    }
   } catch (error) {
-    if (request === personalRequest) personalError.value = getRoomMessage(error)
+    if (request !== historyRequest) return
+    if (!legacyHistory && error instanceof RoomError && error.code === 'INVALID' && error.message === '房间操作无效') {
+      legacyHistory = true
+      // 云函数回退后旧归档接口只接受偏移量，不能沿用排序键。
+      archiveCursor.value = undefined
+      return loadHistory()
+    }
+    historyError.value = getRoomMessage(error)
   } finally {
-    if (request === personalRequest) personalLoading.value = false
-  }
-}
-
-async function loadArchives(more = false) {
-  if (more && (archiveLoading.value || !moreArchives.value)) return
-  const request = ++archiveRequest
-  const current = filter.value
-  archiveLoading.value = true
-  archiveError.value = ''
-  try {
-    const result = await readHistoryPages(
-      async (offset: number) => {
-        const items = await callRoom('archiveList', { offset })
-        return { items, next: items.length === archivePageSize ? offset + items.length : undefined }
-      },
-      more ? archiveOffset.value : 0,
-      (room) => Boolean(room.match && matchesFilter(room.match, current)),
-      (room) => room.roomId,
-      () => request === archiveRequest,
-      Boolean(current.date || current.player),
-    )
-    if (!result || request !== archiveRequest) return
-    const loadedIds = new Set(archives.value.map((room) => room.roomId))
-    archives.value = more
-      ? [...archives.value, ...result.items.filter((room) => !loadedIds.has(room.roomId))]
-      : result.items
-    archiveOffset.value = result.next ?? 0
-    moreArchives.value = result.next !== undefined
-  } catch (error) {
-    if (request === archiveRequest) archiveError.value = getRoomMessage(error)
-  } finally {
-    if (request === archiveRequest) archiveLoading.value = false
+    if (request === historyRequest) loading.value = false
   }
 }
 
@@ -234,8 +258,17 @@ function dateLabel(timestamp: number) {
   return timestamp > 0 ? formatTimestamp(timestamp) : '未记录时间'
 }
 
-function playerNames(match: MatchRecord) {
+function playerNames(match: MatchInfo) {
   return WINDS.map((wind, seat) => match.names[seat] || wind).join(' · ')
+}
+
+function card(match: MatchRecord | ArchiveSummary['match']) {
+  return {
+    title: match.name || dateLabel(match.createdAt),
+    players: playerNames(match),
+    rounds: 'roundCount' in match ? match.roundCount : match.records.length,
+    date: matchDate(match),
+  }
 }
 
 async function backupToCloud(match: MatchRecord, generation: number) {
@@ -272,7 +305,7 @@ async function backupMatch(match: MatchRecord) {
     if (!confirmed || generation !== viewGeneration) return
     const saved = await backupToCloud(match, generation)
     if (!saved) return
-    if (visible && active.value === 'personal') void loadPersonal()
+    if (visible && active.value === 'personal') void loadHistory()
     if (generation === viewGeneration) showMessage('已备份到云端')
   } catch (error) {
     if (generation === viewGeneration) {
@@ -295,6 +328,8 @@ function endSelection() {
 }
 
 function toggleSelectionMode() {
+  // 页首切换批量管理会改动每张卡片的操作区。后续卡片仍从缓存触底显示。
+  displayLimit.value = displayBatch
   if (selectingBackups.value) endSelection()
   else {
     cancelRename()
@@ -344,17 +379,17 @@ async function renameBackup() {
       cancelRename()
       showMessage('已重命名')
     }
-    if (visible && active.value === 'personal') void loadPersonal()
+    if (visible && active.value === 'personal') void loadHistory()
   } catch (error) {
     if (generation !== viewGeneration) return
     if (error instanceof RoomError && error.code === 'CONFLICT') {
       cancelRename()
       showMessage('云端备份已变化，请核对后重试。')
-      void loadPersonal()
+      void loadHistory()
     } else if (error instanceof RoomError && error.code === 'NOT_FOUND') {
       cancelRename()
       showMessage(getRoomMessage(error))
-      void loadPersonal()
+      void loadHistory()
     } else {
       renameError.value = getRoomMessage(error)
     }
@@ -374,18 +409,19 @@ async function deleteBackups(rows: PersonalMatchBackup[]) {
     await callRoom('deletePersonal', { items: rows.map(backupRevision) })
     if (generation === viewGeneration) {
       const removed = new Set(rows.map((item) => item.match.id))
+      displayLimit.value = displayBatch
       personal.value = personal.value.filter((item) => !removed.has(item.match.id))
       if (removed.has(expanded.value)) expanded.value = ''
       endSelection()
       showMessage('已删除云端备份')
     }
-    if (visible && active.value === 'personal') void loadPersonal()
+    if (visible && active.value === 'personal') void loadHistory()
   } catch (error) {
     if (generation !== viewGeneration) return
     if (error instanceof RoomError && error.code === 'CONFLICT') {
       selectedBackups.value = []
       showMessage('云端备份已变化，请核对后重试。')
-      void loadPersonal()
+      void loadHistory()
     } else {
       showMessage(getRoomMessage(error))
     }
@@ -398,7 +434,7 @@ function deleteSelection() {
   void deleteBackups(selectedBackups.value)
 }
 
-async function hideArchive(room: RoomSnapshot) {
+async function hideArchive(roomId: string) {
   if (saving.value) return
   const generation = viewGeneration
   saving.value = true
@@ -409,12 +445,13 @@ async function hideArchive(room: RoomSnapshot) {
       '移除',
     )
     if (!confirmed || generation !== viewGeneration) return
-    await callRoom('hideArchive', { roomId: room.roomId })
+    await callRoom('hideArchive', { roomId })
     if (generation === viewGeneration) {
-      archives.value = archives.value.filter((item) => item.roomId !== room.roomId)
+      displayLimit.value = displayBatch
+      archives.value = archives.value.filter((item) => item.roomId !== roomId)
       showMessage('已移出我的归档')
     }
-    if (visible && active.value === 'archive') void loadArchives()
+    if (visible && active.value === 'archive') void loadHistory()
   } catch (error) {
     if (generation === viewGeneration) showMessage(getRoomMessage(error))
   } finally {
@@ -435,9 +472,12 @@ async function restoreMatch(match: MatchRecord) {
   saving.value = true
   try {
     const content = matchContent(match)
+    const identical = (item: MatchRecord) => item.name === match.name
+      && item.createdAt === match.createdAt && item.startTime === match.startTime && item.endTime === match.endTime
+      && item.records.length === match.records.length && matchContent(item) === content
     const local = loadMatches()
     const sameId = local.find((item) => item.id === match.id)
-    if (local.some((item) => matchContent(item) === content)) {
+    if (local.some(identical)) {
       showMessage('这份对局已在本机')
       return
     }
@@ -450,7 +490,7 @@ async function restoreMatch(match: MatchRecord) {
     if (!confirmed || generation !== viewGeneration) return
     const latest = loadMatches()
     const current = latest.find((item) => item.id === match.id)
-    if (latest.some((item) => matchContent(item) === content)) {
+    if (latest.some(identical)) {
       showMessage('这份对局已在本机')
       return
     }
@@ -513,33 +553,33 @@ async function restoreMatch(match: MatchRecord) {
         <view class="room-section-header">
           <text class="room-section-title">我的云备份</text>
           <view class="history-tools">
-            <button class="room-button compact" :disabled="saving || personalLoading || (!selectingBackups && !personal.length)"
+            <button class="room-button compact" :disabled="saving || loading || (!selectingBackups && !personal.length)"
               @tap="toggleSelectionMode">{{ selectingBackups ? '取消选择' : '批量管理' }}</button>
-            <button class="room-button compact" :disabled="saving || personalLoading" @tap="loadPersonal()">刷新</button>
+            <button class="room-button compact" :disabled="saving || loading" @tap="refreshFromHeader">刷新</button>
           </view>
         </view>
         <view v-if="selectingBackups" class="room-section-header history-selection">
           <text class="room-meta">已选择 {{ selectedIds.length }}/{{ deleteLimit }}</text>
-          <button class="room-button compact danger" :disabled="saving || personalLoading || !selectedIds.length"
+          <button class="room-button compact danger" :disabled="saving || loading || !selectedIds.length"
             @tap="deleteSelection">删除所选</button>
         </view>
-        <text v-if="personalError" class="room-error" aria-live="polite">{{ personalError }}</text>
-        <text v-else-if="searching || (personalLoading && !personal.length)" class="room-meta room-empty" aria-live="polite">
+        <text v-if="historyError" class="room-error" aria-live="polite">{{ historyError }}</text>
+        <text v-else-if="searching || (loading && !personal.length)" class="room-meta room-empty" aria-live="polite">
           {{ searching ? '正在搜索…' : '正在读取备份…' }}
         </text>
         <text v-else-if="!personal.length" class="room-meta room-empty">
           {{ filtering ? '未找到符合条件的对局。' : '还没有个人云备份。' }}
         </text>
-        <view v-for="backup in personal" :key="backup.match.id" class="history-card">
-          <text class="history-name">{{ backup.match.name || dateLabel(backup.match.createdAt) }}</text>
-          <text class="room-meta">{{ playerNames(backup.match) }} · {{ backup.match.records.length }} 盘</text>
-          <text v-if="matchDate(backup.match)" class="room-meta">对局日期 {{ matchDate(backup.match) }}</text>
-          <text class="room-meta">备份于 {{ dateLabel(backup.backedUpAt) }}</text>
-          <button v-if="selectingBackups" class="room-button compact" :class="{ primary: selectedIds.includes(backup.match.id) }"
-            :aria-pressed="selectedIds.includes(backup.match.id)" :disabled="saving" @tap="toggleSelected(backup)">
-            {{ selectedIds.includes(backup.match.id) ? '已选' : '选择' }}
+        <view v-for="row in personalCards" :key="row.id" class="history-card">
+          <text class="history-name">{{ row.title }}</text>
+          <text class="room-meta">{{ row.players }} · {{ row.rounds }} 盘</text>
+          <text v-if="!!row.date" class="room-meta">对局日期 {{ row.date }}</text>
+          <text class="room-meta">备份于 {{ row.time }}</text>
+          <button v-if="selectingBackups" class="room-button compact" :class="{ primary: selectedIds.includes(row.id) }"
+            :aria-pressed="selectedIds.includes(row.id)" :disabled="saving" @tap="toggleSelected(row.backup)">
+            {{ selectedIds.includes(row.id) ? '已选' : '选择' }}
           </button>
-          <view v-else-if="renamingId === backup.match.id" class="history-rename">
+          <view v-else-if="renamingId === row.id" class="history-rename">
             <input v-model="renameDraft" class="room-name-input" placeholder="对局名称" :maxlength="200" :disabled="saving"
               confirm-type="done" @confirm="renameBackup" />
             <text v-if="renameError" class="room-error" aria-live="polite">{{ renameError }}</text>
@@ -549,14 +589,14 @@ async function restoreMatch(match: MatchRecord) {
             </view>
           </view>
           <view v-else class="history-actions">
-            <button class="room-button compact" :disabled="saving" @tap="expanded = expanded === backup.match.id ? '' : backup.match.id">
-              {{ expanded === backup.match.id ? '收起' : '查看' }}
+            <button class="room-button compact" :disabled="saving" @tap="expanded = expanded === row.id ? '' : row.id">
+              {{ expanded === row.id ? '收起' : '查看' }}
             </button>
-            <button class="room-button compact" :disabled="saving" @tap="restoreMatch(backup.match)">恢复到本机</button>
-            <button class="room-button compact" :disabled="saving" @tap="startRename(backup)">重命名</button>
-            <button class="room-button compact danger" :disabled="saving" @tap="deleteBackups([backup])">删除</button>
+            <button class="room-button compact" :disabled="saving" @tap="restoreMatch(row.backup.match)">恢复到本机</button>
+            <button class="room-button compact" :disabled="saving" @tap="startRename(row.backup)">重命名</button>
+            <button class="room-button compact danger" :disabled="saving" @tap="deleteBackups([row.backup])">删除</button>
           </view>
-          <view v-if="detail && detail.match.id === backup.match.id" class="history-scores">
+          <view v-if="detail && detail.match.id === row.id" class="history-scores">
             <view class="history-score-row history-score-head">
               <text>盘次</text>
               <text v-for="(wind, seat) in WINDS" :key="wind">{{ detail.match.names[seat] || wind }}</text>
@@ -571,36 +611,34 @@ async function restoreMatch(match: MatchRecord) {
             </view>
           </view>
         </view>
-        <button v-if="personalCursor" class="room-button compact full" :loading="personalLoading"
-          :disabled="saving || personalLoading" @tap="loadPersonal(true)">加载更多</button>
+        <button v-if="!!personalCursor && personal.length <= displayLimit" class="room-button compact full" :loading="loading"
+          :disabled="saving || loading" @tap="loadHistory(true)">加载更多</button>
       </view>
     </template>
 
     <view v-else class="room-entry-panel">
       <view class="room-section-header">
         <text class="room-section-title">房间归档</text>
-        <button class="room-button compact" :disabled="saving || archiveLoading" @tap="loadArchives()">刷新</button>
+        <button class="room-button compact" :disabled="saving || loading" @tap="refreshFromHeader">刷新</button>
       </view>
-      <text v-if="archiveError" class="room-error" aria-live="polite">{{ archiveError }}</text>
-      <text v-else-if="searching || (archiveLoading && !archives.length)" class="room-meta room-empty" aria-live="polite">
+      <text v-if="historyError" class="room-error" aria-live="polite">{{ historyError }}</text>
+      <text v-else-if="searching || (loading && !archives.length)" class="room-meta room-empty" aria-live="polite">
         {{ searching ? '正在搜索…' : '正在读取房间归档…' }}
       </text>
       <text v-else-if="!archives.length" class="room-meta room-empty">
         {{ filtering ? '未找到符合条件的对局。' : '还没有已保存的房间对局。' }}
       </text>
-      <template v-for="room in archives" :key="room.roomId">
-        <view v-if="room.match" class="history-card">
-          <navigator class="archive-link" :url="roomPagePath(room)">
-            <text class="history-name">{{ room.match.name || dateLabel(room.match.createdAt) }}</text>
-            <text class="room-meta">{{ playerNames(room.match) }} · {{ room.match.records.length }} 盘</text>
-            <text v-if="matchDate(room.match)" class="room-meta">对局日期 {{ matchDate(room.match) }}</text>
-            <text class="room-meta">结束于 {{ dateLabel(room.match.endTime) }}</text>
-          </navigator>
-          <button class="room-button compact danger" :disabled="saving" @tap="hideArchive(room)">移出我的归档</button>
-        </view>
-      </template>
-      <button v-if="moreArchives" class="room-button compact full" :loading="archiveLoading"
-        :disabled="saving || archiveLoading" @tap="loadArchives(true)">加载更多</button>
+      <view v-for="room in archiveCards" :key="room.roomId" class="history-card">
+        <navigator class="archive-link" :url="room.path">
+          <text class="history-name">{{ room.title }}</text>
+          <text class="room-meta">{{ room.players }} · {{ room.rounds }} 盘</text>
+          <text v-if="!!room.date" class="room-meta">对局日期 {{ room.date }}</text>
+          <text class="room-meta">结束于 {{ room.time }}</text>
+        </navigator>
+        <button class="room-button compact danger" :disabled="saving" @tap="hideArchive(room.roomId)">移出我的归档</button>
+      </view>
+      <button v-if="!!archiveCursor && archives.length <= displayLimit" class="room-button compact full" :loading="loading"
+        :disabled="saving || loading" @tap="loadHistory(true)">加载更多</button>
     </view>
   </view>
 </template>

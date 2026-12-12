@@ -14,7 +14,8 @@ const {
   emptyRound, fanName, formatTimestamp, newMatchRecord, rankedPlayers, recordRound, resetMatchScores,
   roundChanges, scoreSummary, startMatchRecord, undoLastRound,
 } = await vite.ssrLoadModule('/src/core/matches.ts')
-const { deleteMatch, emptyMatch, loadMatches, updateMatch } = await vite.ssrLoadModule('/src/adapters/storage.ts')
+const { deleteMatch, emptyMatch, loadMatchCount, loadMatches, saveMatches, updateMatch } =
+  await vite.ssrLoadModule('/src/adapters/storage.ts')
 
 test('首次跳转异常、失败或丢失回调后，首页仍可继续导航', async (t) => {
   const { openNewMatch, openSection } = await vite.ssrLoadModule('/src/adapters/navigation.ts')
@@ -188,6 +189,82 @@ test('旧存档可继续计分，重复保存更新原对局，保留其他对�
   assert.deepEqual(restored, JSON.parse(JSON.stringify(restored)))
 })
 
+test('首页计数与历史页兼容相同的旧存档，无需解析盘分', (t) => {
+  let saved = [null, {}, [], false, '旧版', { id: 1 }, newMatchRecord('test', 10)]
+  globalThis.uni = { getStorageSync: () => saved }
+  t.after(() => { delete globalThis.uni })
+
+  assert.equal(loadMatchCount(), loadMatches().length)
+  saved = [{ get records() { assert.fail('计数不应读取盘分') } }]
+  assert.equal(loadMatchCount(), 1)
+  saved = 'invalid'
+  assert.equal(loadMatchCount(), 0)
+})
+
+test('改单局和删除只遍历其他对局的标识，不重建或深拷贝其盘分', (t) => {
+  const other = { id: 'other', get records() { assert.fail('不应读取无关盘分') } }
+  const match = newMatchRecord('editable', 1000)
+  let saved = [other, match]
+  globalThis.uni = {
+    getStorageSync: () => saved,
+    setStorageSync: (_key, value) => { saved = value },
+  }
+  t.after(() => { delete globalThis.uni })
+
+  updateMatch({ ...match, name: '已修改' })
+  assert.equal(saved[1].name, '已修改')
+  deleteMatch(match.id)
+  assert.deepEqual(saved.map((item) => item.id), ['other'])
+})
+
+test('按原下标固定旧局 ID，单键写入失败后可以按原顺序重试', (t) => {
+  const key = 'mcr-scoreboard-matches'
+  const original = [null, { name: '旧局甲' }, [], { id: '', name: '旧局乙' }, { id: 7, name: '旧局丙' }]
+  let saved = structuredClone(original)
+  let fail = true
+  let writes = 0
+  globalThis.uni = {
+    getStorageSync: () => saved,
+    setStorageSync(storageKey, value) {
+      assert.equal(storageKey, key)
+      writes++
+      if (fail) throw new Error('storage full')
+      saved = value
+    },
+  }
+  t.after(() => { delete globalThis.uni })
+  const match = newMatchRecord('new', 1000)
+  assert.throws(() => updateMatch(match), /storage full/)
+  assert.throws(() => deleteMatch('legacy-1'), /storage full/)
+  assert.equal(writes, 2)
+  assert.deepEqual(saved, original)
+  fail = false
+  updateMatch(match)
+  assert.deepEqual(saved.map((item) => item.id), ['new', 'legacy-1', 'legacy-3', 'legacy-4'])
+  deleteMatch('legacy-1')
+  const edited = { ...loadMatches()[1], name: '改名' }
+  updateMatch(edited)
+  assert.equal(writes, 5)
+  assert.deepEqual(loadMatches().map((item) => [item.id, item.name]),
+    [['new', match.name], ['legacy-3', '改名'], ['legacy-4', '旧局丙']])
+})
+
+test('批量保存和改单局均与后续编辑隔离', (t) => {
+  let saved
+  globalThis.uni = {
+    getStorageSync: () => saved,
+    setStorageSync: (_key, value) => { saved = value },
+  }
+  t.after(() => { delete globalThis.uni })
+  const match = { ...newMatchRecord('editable', 1000), records: [emptyRound()] }
+  saveMatches([match])
+  match.records[0].fanIds.push(43)
+  assert.deepEqual(loadMatches()[0].records[0].fanIds, [])
+  updateMatch(match)
+  match.records[0].fanIds.push(44)
+  assert.deepEqual(loadMatches()[0].records[0].fanIds, [43])
+})
+
 test('微信正式版保留原有历史，体验版独立保存对局', (t) => {
   const legacyKey = 'mcr-scoreboard-matches'
   const legacy = newMatchRecord('legacy-match', 1000)
@@ -208,10 +285,12 @@ test('微信正式版保留原有历史，体验版独立保存对局', (t) => {
 
   envVersion = 'trial'
   assert.deepEqual(loadMatches(), [])
+  assert.equal(loadMatchCount(), 0)
   updateMatch(trialRecord)
   assert.deepEqual(loadMatches(), [trialRecord])
 
   envVersion = 'release'
+  assert.equal(loadMatchCount(), 2)
   assert.deepEqual(loadMatches(), [releaseRecord, legacy])
   assert.deepEqual(cache[legacyKey], [releaseRecord, legacy])
 })
@@ -231,6 +310,8 @@ test('微信开发者工具模拟器只在当前运行会话保留对局', (t) =
   assert.deepEqual(loadMatches(), [])
   updateMatch(scratch)
   assert.deepEqual(loadMatches(), [scratch])
+  assert.equal(loadMatchCount(), 1)
   deleteMatch(scratch.id)
   assert.deepEqual(loadMatches(), [])
+  assert.equal(loadMatchCount(), 0)
 })

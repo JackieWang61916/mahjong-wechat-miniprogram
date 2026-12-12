@@ -1,8 +1,13 @@
 const ROOM_COLLECTION = 'rooms'
 const OPERATION_COLLECTION = 'room_operations'
-const ARCHIVE_COLLECTION = 'room_archives'
+const { ARCHIVE_COLLECTION, archiveScope } = require('./history.cjs')
 const PROFILE_COLLECTION = 'room_profiles'
 const CLEANUP_BATCH_SIZE = 50
+
+const roomViewFields = {
+  _id: false, appId: true, roomId: true, ownerOpenId: true, seats: true, match: true,
+  version: true, updatedAt: true, expiresAt: true, dissolvedAt: true, 'qrInvite.expiresAt': true,
+}
 
 async function readDocument(document) {
   return (await document.get()).data
@@ -20,12 +25,15 @@ function createCloudRepository(db, collectionPrefix = '') {
   const profiles = collectionPrefix + PROFILE_COLLECTION
 
   return {
-    read(id) {
-      return readDocument(db.collection(rooms).doc(id))
+    read(id, { view = false, withInvite = false } = {}) {
+      const document = db.collection(rooms).doc(id)
+      if (!view) return readDocument(document)
+      return readDocument(document.field(withInvite ? { ...roomViewFields, invite: true } : roomViewFields))
     },
     async findRoomsByCode(appId, digest) {
       const { data } = await db.collection(rooms)
         .where({ appId, 'qrInvite.digest': digest })
+        .field({ ...roomViewFields, 'qrInvite.digest': true })
         .limit(2)
         .get()
       return data
@@ -36,9 +44,16 @@ function createCloudRepository(db, collectionPrefix = '') {
     readProfile(id) {
       return readDocument(db.collection(profiles).doc(id))
     },
-    async list(appId, openId, time) {
+    async list(appId, openId, time, summary = false) {
       const { data } = await db.collection(rooms)
         .where({ appId, memberIds: db.command.in([openId]), expiresAt: db.command.gt(time) })
+        // Exclude avatars rather than projecting seat children so empty seats keep their indices.
+        .field({
+          _id: false, appId: false, creatorName: false, memberIds: false, createdAt: false,
+          qrInvite: false, qrRevocation: false, invite: false, 'seats.avatarUrl': false,
+          ...(summary ? { 'match.records': false, 'match.names': false, 'match.id': false,
+            'match.createdAt': false, 'match.startTime': false } : {}),
+        })
         .orderBy('updatedAt', 'desc')
         .limit(20)
         .get()
@@ -46,7 +61,7 @@ function createCloudRepository(db, collectionPrefix = '') {
     },
     async listArchives(appId, openId, offset) {
       const { data } = await db.collection(archives)
-        .where({ appId, memberIds: db.command.in([openId]), hiddenFor: db.command.nin([openId]) })
+        .where(archiveScope(db, appId, openId))
         .orderBy('sortKey', 'desc')
         .skip(offset)
         .limit(20)
@@ -102,18 +117,28 @@ async function removeExpiredOperations(db, now, collectionPrefix) {
     _id: db.command.in([...new Set(candidates.map(({ roomId }) => roomId))]),
     expiresAt: db.command.gt(now),
   }).field({ _id: true, expiresAt: true }).limit(CLEANUP_BATCH_SIZE).get()
-  const activeRoomIds = new Set(activeRooms.map(({ _id }) => _id))
-  const expired = candidates.filter(({ roomId }) => !activeRoomIds.has(roomId))
+  const activeUntil = new Map(activeRooms.map(({ _id, expiresAt }) => [_id, expiresAt]))
+  const renewals = new Map()
+  const expired = []
+  // Group only identical expiry times. A retry must live as long as its own room.
+  for (const { roomId, _id } of candidates) {
+    const expiresAt = activeUntil.get(roomId)
+    if (expiresAt === undefined) {
+      expired.push(_id)
+      continue
+    }
+    if (!renewals.has(expiresAt)) renewals.set(expiresAt, [])
+    renewals.get(expiresAt).push(_id)
+  }
 
-  // An active room may have extended its lifetime since the original operation.
-  await Promise.all(activeRooms.map(({ _id, expiresAt }) => operations.where({
-    _id: db.command.in(candidates.filter(({ roomId }) => roomId === _id).map((op) => op._id)),
+  await Promise.all([...renewals].map(([expiresAt, ids]) => operations.where({
+    _id: db.command.in(ids),
     expiresAt: expiry,
   }).update({ data: { expiresAt } })))
   if (!expired.length) return 0
 
   const response = await operations.where({
-    _id: db.command.in(expired.map(({ _id }) => _id)),
+    _id: db.command.in(expired),
     expiresAt: expiry,
   }).remove()
   return response.stats.removed

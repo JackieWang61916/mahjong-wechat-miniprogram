@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { onShareAppMessage, onShow } from '@dcloudio/uni-app'
 import BottomNav from '../../components/BottomNav.vue'
 import { getAppShareMessage, openMatch } from '../../adapters/navigation'
@@ -23,7 +23,7 @@ function historyTime(match: MatchRecord) {
   return `${time} · ${match.name}`
 }
 
-const savedMatches = ref<MatchRecord[]>([])
+const savedMatches = shallowRef<readonly MatchRecord[]>([])
 const matches = computed(() => savedMatches.value.map(match => ({
   id: match.id,
   finished: Boolean(match.endTime),
