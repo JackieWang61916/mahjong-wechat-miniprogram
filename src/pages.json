@@ -28,6 +28,10 @@
       "style": { "navigationBarTitleText": "多人房间" }
     },
     {
+      "path": "pages/room/profile",
+      "style": { "navigationBarTitleText": "我的资料" }
+    },
+    {
       "path": "pages/room/join",
       "style": { "navigationBarTitleText": "加入房间" }
     },
@@ -38,6 +42,10 @@
     {
       "path": "pages/room/scoreboard",
       "style": { "navigationBarTitleText": "房间计分" }
+    },
+    {
+      "path": "pages/room/cloud-history",
+      "style": { "navigationBarTitleText": "云端对局" }
     }
     // #endif
   ],

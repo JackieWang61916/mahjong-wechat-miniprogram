@@ -14,9 +14,18 @@ function matchStorageKey(): string {
   return MATCH_STORAGE_KEY
 }
 
-function isWechatSimulator(): boolean {
+export function isWechatSimulator(): boolean {
   // #ifdef MP-WEIXIN
-  if (uni.getDeviceInfo?.()?.platform === 'devtools') return true
+  try {
+    return uni.getDeviceInfo?.()?.platform === 'devtools'
+  } catch {
+    // In older WeChat runtimes uni-app can expose a proxy for an absent API.
+    try {
+      return uni.getSystemInfoSync?.()?.platform === 'devtools'
+    } catch {
+      return false
+    }
+  }
   // #endif
   return false
 }
@@ -29,10 +38,12 @@ export function emptyMatch(now = Date.now()): MatchRecord {
 export function loadMatches(): MatchRecord[] {
   const saved: unknown = isWechatSimulator() ? simulatorMatches : uni.getStorageSync(matchStorageKey())
   if (!Array.isArray(saved)) return []
-  return saved.flatMap((value, index) => {
+  const matches: MatchRecord[] = []
+  saved.forEach((value, index) => {
     const record = readMatchRecord(value, `legacy-${index}`)
-    return record ? [record] : []
+    if (record) matches.push(record)
   })
+  return matches
 }
 
 export function saveMatches(matches: MatchRecord[]): void {
@@ -64,7 +75,11 @@ export function deleteMatch(id: string): void {
 }
 
 export function loadNavCollapsed(): boolean {
-  return uni.getStorageSync(NAV_COLLAPSED_KEY) === true
+  try {
+    return uni.getStorageSync(NAV_COLLAPSED_KEY) === true
+  } catch {
+    return false
+  }
 }
 
 export function saveNavCollapsed(value: boolean): void {

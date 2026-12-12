@@ -25,7 +25,11 @@ function toggleLanguage() {
 export function useLanguage() {
   if (!loaded) {
     loaded = true
-    if (uni.getStorageSync(LANGUAGE_KEY) === 'en') language.value = 'en'
+    try {
+      if (uni.getStorageSync(LANGUAGE_KEY) === 'en') language.value = 'en'
+    } catch {
+      language.value = 'zh'
+    }
   }
   return { language: selectedLanguage, tr, toggleLanguage }
 }

@@ -18,21 +18,42 @@ export function getAppShareMessage() {
   }
 }
 
-let navigating = false
-const finish = () => { navigating = false }
-const navigationFailed = () => showMessage(tr('页面打开失败，请重试', 'Could not open the page. Try again.'))
+let activeNavigation: (() => void) | undefined
 
-function push(url: string) {
-  navigating = true
-  uni.navigateTo({ url, fail: navigationFailed, complete: finish })
+function navigate(destination: { url: string } | { delta: number }) {
+  if (activeNavigation) return
+  const initialDepth = getCurrentPages().length
+  // Ignore late callbacks from a previous transition, including after a timeout.
+  const finish = () => {
+    if (activeNavigation !== finish) return
+    clearTimeout(timeout)
+    activeNavigation = undefined
+  }
+  const fail = () => {
+    if (activeNavigation !== finish) return
+    finish()
+    showMessage(tr('页面打开失败，请重试', 'Could not open the page. Try again.'))
+  }
+  activeNavigation = finish
+  const timeout = setTimeout(() => {
+    if (getCurrentPages().length === initialDepth) fail()
+    else finish()
+  }, 2000)
+  const callbacks = { success: finish, fail, complete: finish }
+  try {
+    if ('url' in destination) uni.navigateTo({ ...destination, ...callbacks })
+    else uni.navigateBack({ ...destination, ...callbacks })
+  } catch {
+    fail()
+  }
 }
 
 export function openMatch(id: string) {
-  if (!navigating) push(`/${routes.score}?id=${encodeURIComponent(id)}`)
+  navigate({ url: `/${routes.score}?id=${encodeURIComponent(id)}` })
 }
 
 export function openNewMatch() {
-  if (navigating) return
+  if (activeNavigation) return
   try {
     openMatch(createMatch().id)
   } catch {
@@ -49,16 +70,13 @@ export function goHome() {
 }
 
 export function openSection(section: Section) {
-  if (navigating) return
+  if (activeNavigation) return
   const route = routes[section]
   const stack = getCurrentPages()
   const index = stack.map((page) => page.route).lastIndexOf(route)
   if (index >= 0) {
     const delta = stack.length - index - 1
-    if (delta > 0) {
-      navigating = true
-      uni.navigateBack({ delta, fail: navigationFailed, complete: finish })
-    }
+    if (delta > 0) navigate({ delta })
     return
   }
   if (section === 'score') {
@@ -74,5 +92,5 @@ export function openSection(section: Section) {
     }
     return
   }
-  push(`/${route}`)
+  navigate({ url: `/${route}` })
 }

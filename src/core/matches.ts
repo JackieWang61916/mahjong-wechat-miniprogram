@@ -38,7 +38,7 @@ export function cloneRecord(record: RoundRecord): RoundRecord {
 
 function beijingDateTime(timestamp: number) {
   const date = new Date(timestamp + 8 * 60 * 60 * 1000)
-  const pad = (value: number) => String(value).padStart(2, '0')
+  const pad = (value: number) => value < 10 ? `0${value}` : String(value)
   return {
     day: [date.getUTCFullYear(), pad(date.getUTCMonth() + 1), pad(date.getUTCDate())],
     time: [pad(date.getUTCHours()), pad(date.getUTCMinutes()), pad(date.getUTCSeconds())],

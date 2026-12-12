@@ -11,6 +11,7 @@
     "typecheck": "vue-tsc --noEmit",
     "test:matches": "node --test test/matches.test.mjs",
     "build:room-cloud": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir cloudfunctions/mahjongRoom/scoring src/core/matches.ts",
+    "build:room-cloud:prod": "npm run build:room-cloud && node scripts/build-room-cloud-prod.mjs",
     "test:rooms": "npm run build:room-cloud && node --test --test-concurrency=1 test/room-*.test.mjs"
   },
   "dependencies": {

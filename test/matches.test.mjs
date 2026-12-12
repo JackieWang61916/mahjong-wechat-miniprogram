@@ -16,6 +16,67 @@ const {
 } = await vite.ssrLoadModule('/src/core/matches.ts')
 const { deleteMatch, emptyMatch, loadMatches, updateMatch } = await vite.ssrLoadModule('/src/adapters/storage.ts')
 
+test('首次跳转异常、失败或丢失回调后，首页仍可继续导航', async (t) => {
+  const { openNewMatch, openSection } = await vite.ssrLoadModule('/src/adapters/navigation.ts')
+  const requests = []
+  const messages = []
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stack = [{ route: 'pages/index/index' }]
+  globalThis.getCurrentPages = () => stack
+  globalThis.uni = {
+    getStorageSync: () => [],
+    setStorageSync() {},
+    showToast: ({ title }) => messages.push(title),
+    navigateTo(options) {
+      requests.push(options)
+      if (requests.length === 1) throw new Error('navigation failed synchronously')
+    },
+  }
+  t.after(() => {
+    delete globalThis.uni
+    delete globalThis.getCurrentPages
+  })
+  openNewMatch()
+  openSection('history')
+  assert.equal(requests[1]?.url, '/pages/history/index')
+  requests[1].fail()
+  openNewMatch()
+  assert.match(requests[2].url, /^\/pages\/scoreboard\/index\?id=/)
+  openNewMatch()
+  assert.equal(requests.length, 3)
+  t.mock.timers.tick(2500)
+  assert.equal(messages.length, 3)
+  openSection('history')
+  assert.equal(requests[3]?.url, '/pages/history/index')
+  requests[2].complete()
+  openNewMatch()
+  assert.equal(requests.length, 4)
+  requests[3].complete()
+  stack.push({ route: 'pages/history/index' })
+  globalThis.uni.navigateBack = (options) => requests.push(options)
+  openSection('home')
+  assert.equal(requests[4].delta, 1)
+  requests[4].fail()
+  openNewMatch()
+  assert.equal(requests.length, 6)
+  requests[5].success()
+})
+
+test('设备信息接口不可用时仍能读取旧版存档', () => {
+  const saved = [null, newMatchRecord('legacy', 1000)]
+  saved.flatMap = undefined
+  globalThis.uni = {
+    getDeviceInfo: () => { throw new Error('unsupported') },
+    getSystemInfoSync: () => ({ platform: 'ios' }),
+    getStorageSync: () => saved,
+  }
+  try {
+    assert.deepEqual(loadMatches().map((match) => match.id), ['legacy'])
+  } finally {
+    delete globalThis.uni
+  }
+})
+
 test('新对局按北京时间的年月日和时分命名，同分钟对局各有自己的 ID', () => {
   const now = Date.UTC(2026, 11, 31, 16, 4, 20)
   const first = emptyMatch(now)

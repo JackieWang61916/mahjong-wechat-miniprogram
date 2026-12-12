@@ -30,15 +30,13 @@ type RoomResult<T> =
 
 let initializedEnvironment: string | undefined
 
-export function selectRoomEnvironment(version: string | undefined, testEnv: string, releaseEnv: string): string {
-  if (testEnv && testEnv === releaseEnv) {
-    throw new RoomError('CONFIG', '请为体验版和正式版分别配置云环境。')
-  }
-  const env = version === 'release'
+export function selectRoomTarget(version: string | undefined, testEnv: string, releaseEnv: string) {
+  const release = version === 'release'
+  const env = release
     ? releaseEnv
     : version === 'develop' || version === 'trial' ? testEnv : ''
   if (!env) throw new RoomError('CONFIG', '当前版本尚未配置多人房间云环境。')
-  return env
+  return { env, functionName: release ? 'mahjongRoomProd' : 'mahjongRoom' }
 }
 
 export function makeOperationId(): string {
@@ -57,7 +55,7 @@ export async function callRoom<Action extends keyof RoomActions>(
     throw new RoomError('CONFIG', '请在微信小程序中使用多人房间。')
   }
   const version = uni.getAccountInfoSync?.()?.miniProgram?.envVersion
-  const env = selectRoomEnvironment(
+  const { env, functionName } = selectRoomTarget(
     version,
     String(import.meta.env.VITE_ROOM_CLOUD_TEST || '').trim(),
     String(import.meta.env.VITE_ROOM_CLOUD_RELEASE || '').trim(),
@@ -68,7 +66,7 @@ export async function callRoom<Action extends keyof RoomActions>(
       wx.cloud.init({ env, traceUser: false })
       initializedEnvironment = env
     }
-    response = await wx.cloud.callFunction({ name: 'mahjongRoom', data: { action, ...input }, config: { env } })
+    response = await wx.cloud.callFunction({ name: functionName, data: { action, ...input }, config: { env } })
   } catch {
     throw new RoomError('OFFLINE', '暂未收到房间服务响应，请检查网络后重试。')
   }

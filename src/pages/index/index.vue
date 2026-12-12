@@ -29,15 +29,20 @@ onShareAppMessage(getAppShareMessage)
         <image class="arrow" :src="masterIcons.chevronLight" mode="aspectFit" aria-hidden="true" />
       </button>
       <button class="entry-card" @tap="openSection('history')">
-        <view class="entry-icon icon-history"><image class="entry-symbol" :src="masterIcons.historyLight" mode="aspectFit" aria-hidden="true" /></view>
+        <view class="entry-icon entry-icon-dark"><image class="entry-symbol" :src="masterIcons.historyLight" mode="aspectFit" aria-hidden="true" /></view>
         <view class="entry-copy"><text class="entry-title">{{ tr('历史对局', 'Match history') }}</text></view>
         <text class="history-count">{{ matches.length }}</text>
         <image class="arrow" :src="masterIcons.chevron" mode="aspectFit" aria-hidden="true" />
       </button>
       <!-- #ifdef MP-WEIXIN -->
-      <navigator class="entry-card" url="/pages/room/index">
-        <view class="entry-icon"><image class="entry-symbol" :src="masterIcons.score" mode="aspectFit" aria-hidden="true" /></view>
+      <navigator class="entry-card primary-entry" url="/pages/room/index">
+        <view class="entry-icon"><image class="entry-symbol" :src="masterIcons.multiplayer" mode="aspectFit" aria-hidden="true" /></view>
         <view class="entry-copy"><text class="entry-title">{{ tr('多人房间', 'Multiplayer room') }}</text></view>
+        <image class="arrow" :src="masterIcons.chevronLight" mode="aspectFit" aria-hidden="true" />
+      </navigator>
+      <navigator class="entry-card" url="/pages/room/cloud-history">
+        <view class="entry-icon entry-icon-dark"><image class="entry-symbol" :src="masterIcons.cloudHistory" mode="aspectFit" aria-hidden="true" /></view>
+        <view class="entry-copy"><text class="entry-title">{{ tr('云端对局', 'Cloud matches') }}</text></view>
         <image class="arrow" :src="masterIcons.chevron" mode="aspectFit" aria-hidden="true" />
       </navigator>
       <!-- #endif -->
@@ -59,7 +64,7 @@ onShareAppMessage(getAppShareMessage)
 .entry-icon { display: grid; place-items: center; flex: 0 0 auto; width: 52rpx; height: 52rpx; border-radius: 10rpx; color: var(--ui-accent); background: var(--ui-accent-soft); }
 .primary-entry .entry-icon { color: var(--ui-ink); background: #fff; }
 .entry-symbol { width: 37rpx; height: 37rpx; }
-.icon-history { background: #111; }
+.entry-icon-dark { background: #111; }
 .entry-copy { flex: 1; min-width: 0; }
 .entry-title { font-size: 25rpx; font-weight: 900; }
 .arrow { flex-shrink: 0; width: 29rpx; height: 29rpx; }
@@ -88,4 +93,10 @@ onShareAppMessage(getAppShareMessage)
   .entry-list { position: static; margin-top: 32rpx; transform: none; }
   .language-button { position: static; transform: none; }
 }
+/* #ifdef MP-WEIXIN */
+@media (max-height: 620px) {
+  .entry-list { position: static; margin-top: 32px; transform: none; }
+  .language-button { position: static; transform: none; }
+}
+/* #endif */
 </style>

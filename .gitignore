@@ -5,6 +5,7 @@
 /packages/*/node_modules/
 /cloudfunctions/*/node_modules/
 /cloudfunctions/mahjongRoom/scoring/
+/cloudfunctions/mahjongRoomProd/
 /project.config.json
 /project.private.config.json
 .env

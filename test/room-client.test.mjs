@@ -4,20 +4,59 @@ import { createServer } from 'vite'
 
 const vite = await createServer({
   configFile: false,
+  define: {
+    'import.meta.env.VITE_ROOM_CLOUD_TEST': JSON.stringify(' shared-rooms '),
+    'import.meta.env.VITE_ROOM_CLOUD_RELEASE': JSON.stringify(' shared-rooms '),
+  },
   server: { middlewareMode: true, hmr: false, watch: null },
   optimizeDeps: { noDiscovery: true },
   appType: 'custom',
 })
 after(() => vite.close())
 
-test('体验版选择测试云环境，正式版选择生产云环境', async () => {
-  const { selectRoomEnvironment } = await vite.ssrLoadModule('/src/room/client.ts')
-  assert.equal(selectRoomEnvironment('trial', 'test-rooms', 'production-rooms'), 'test-rooms')
-  assert.equal(selectRoomEnvironment('develop', 'test-rooms', 'production-rooms'), 'test-rooms')
-  assert.equal(selectRoomEnvironment('release', 'test-rooms', 'production-rooms'), 'production-rooms')
-  assert.throws(() => selectRoomEnvironment('trial', '', 'production-rooms'), { code: 'CONFIG' })
-  assert.throws(() => selectRoomEnvironment('trial', 'production-rooms', 'production-rooms'), { code: 'CONFIG' })
-  assert.throws(() => selectRoomEnvironment('unknown', 'test-rooms', 'production-rooms'), { code: 'CONFIG' })
+test('按小程序版本选择云环境和云函数，不回退到另一版本的配置', async () => {
+  const { selectRoomTarget } = await vite.ssrLoadModule('/src/room/client.ts')
+  const testTarget = { env: 'test-rooms', functionName: 'mahjongRoom' }
+  const releaseTarget = { env: 'production-rooms', functionName: 'mahjongRoomProd' }
+  assert.deepEqual(selectRoomTarget('trial', 'test-rooms', 'production-rooms'), testTarget)
+  assert.deepEqual(selectRoomTarget('develop', 'test-rooms', 'production-rooms'), testTarget)
+  assert.deepEqual(selectRoomTarget('release', 'test-rooms', 'production-rooms'), releaseTarget)
+  assert.throws(() => selectRoomTarget('trial', '', 'production-rooms'), { code: 'CONFIG' })
+  assert.throws(() => selectRoomTarget('release', 'test-rooms', ''), { code: 'CONFIG' })
+  assert.throws(() => selectRoomTarget('unknown', 'test-rooms', 'production-rooms'), { code: 'CONFIG' })
+})
+
+test('同一个云环境中，微信云调用仍按版本调用独立的房间函数', async (t) => {
+  const { callRoom } = await vite.ssrLoadModule('/src/room/client.ts')
+  const calls = []
+  const initializations = []
+  let version = 'trial'
+  const globals = {
+    uni: { getAccountInfoSync: () => ({ miniProgram: { envVersion: version } }) },
+    wx: { cloud: {
+      init: (options) => initializations.push(options),
+      callFunction: async (options) => {
+        calls.push(options)
+        return { result: { ok: true, data: [] } }
+      },
+    } },
+  }
+  for (const [key, value] of Object.entries(globals)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original)
+      else delete globalThis[key]
+    })
+  }
+
+  for (version of ['trial', 'develop', 'release']) {
+    assert.deepEqual(await callRoom('list', {}), [])
+  }
+  assert.deepEqual(initializations, [{ env: 'shared-rooms', traceUser: false }])
+  assert.deepEqual(calls, ['mahjongRoom', 'mahjongRoom', 'mahjongRoomProd'].map((name) => ({
+    name, data: { action: 'list' }, config: { env: 'shared-rooms' },
+  })))
 })
 
 test('迟到的旧版本及其他房间的响应无法回写当前比分', async () => {
@@ -30,4 +69,20 @@ test('迟到的旧版本及其他房间的响应无法回写当前比分', async
   assert.equal(acceptRoomSnapshot('a', base, { ...base, version: 4 }), base)
   assert.equal(acceptRoomSnapshot('a', base, { ...base, roomId: 'b', version: 6 }), base)
   assert.equal(acceptRoomSnapshot('a', base, { ...base, version: 6 }).version, 6)
+})
+
+test('扫码只接受当前小程序加入页携带的房间码', async () => {
+  const { roomCodeFromScanPath, roomCodeScene } = await vite.ssrLoadModule('/src/pages/room/page-path.ts')
+  const scene = 'aBCdeFGhijklMNOP_0123456789uvw-x'
+  assert.equal(scene.length, 32)
+  assert.equal(roomCodeScene(scene), scene)
+  assert.equal(roomCodeScene('%61' + scene.slice(1)), scene)
+  assert.equal(roomCodeScene(scene + '%0A'), undefined)
+  assert.equal(roomCodeScene('%'), undefined)
+  assert.equal(roomCodeFromScanPath(`pages/room/join?scene=${scene}`), scene)
+  assert.equal(roomCodeFromScanPath(`/pages/room/join?from=scan&scene=${scene}`), scene)
+  assert.equal(roomCodeFromScanPath(`https://site.invalid/pages/room/join?scene=${scene}`), undefined)
+  assert.equal(roomCodeFromScanPath(`pages/room/index?scene=${scene}`), undefined)
+  assert.equal(roomCodeFromScanPath(`pages/room/join?scene=${scene}&scene=${scene}`), undefined)
+  assert.equal(roomCodeFromScanPath('pages/room/join?scene=invalid'), undefined)
 })
