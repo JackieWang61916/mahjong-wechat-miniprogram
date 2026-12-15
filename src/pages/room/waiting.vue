@@ -259,47 +259,48 @@ function startMatch() {
     <text class="room-entry-title">等候入座</text>
     <text class="room-entry-description">{{ snapshot?.owner ? '四位选手入座后，由你统一录分。' : '房主开局后，你就可以查看同步计分。' }}</text>
 
-    <text v-if="actionError || errorMessage" class="room-error" :aria-live="'polite'">{{ actionError || errorMessage }}</text>
+    <!-- 微信会把条件表达式的值写入视图。&& true 保留空值，避免重复传输对象、图片和凭证。 -->
+    <text v-if="(actionError || errorMessage) && true" class="room-error" :aria-live="'polite'">{{ actionError || errorMessage }}</text>
     <view v-if="connection === 'offline' || connection === 'unavailable'" class="room-reconnect">
       <text class="room-meta">{{ connection === 'offline' ? '连接已中断，座位状态可能有延迟。' : '目前无法读取房间。' }}</text>
       <button class="room-button compact" @tap="refresh">重新连接</button>
     </view>
     <button v-if="snapshot && snapshot.status !== 'waiting'" class="room-button primary full" :disabled="opening" @tap="openScoreboard(snapshot)">打开房间计分</button>
-    <view v-else-if="snapshot" class="room-entry-panel">
+    <view v-else-if="snapshot && true" class="room-entry-panel">
       <view class="room-section-header">
         <text class="room-section-title">开局座位</text>
         <text class="room-seat-count">{{ snapshot.members.length }}/4 人</text>
       </view>
       <view class="room-seat-grid">
-        <view v-for="seat in seats" :key="seat.index" class="room-seat"
-          :class="{ 'room-seat-selected': selectedSeat === seat.index }">
-          <button v-if="seat.member && seat.index === snapshot.viewerSeat" class="room-seat-avatar avatar-picker"
+        <view v-for="{ member, index, wind } in seats" :key="index" class="room-seat"
+          :class="{ 'room-seat-selected': selectedSeat === index }">
+          <button v-if="member && index === snapshot.viewerSeat" class="room-seat-avatar avatar-picker"
             open-type="chooseAvatar" :disabled="!canSetAvatar" :loading="avatarSaving"
-            :aria-label="seat.member.avatarUrl ? '更换我的头像' : '选择我的微信头像'" @chooseavatar="chooseSeatAvatar">
-            <image v-if="seat.member.avatarUrl" class="room-seat-photo" :src="seat.member.avatarUrl" mode="aspectFill" />
+            :aria-label="member.avatarUrl ? '更换我的头像' : '选择我的微信头像'" @chooseavatar="chooseSeatAvatar">
+            <image v-if="member.avatarUrl && true" class="room-seat-photo" :src="member.avatarUrl" mode="aspectFill" />
             <text v-else>选择头像</text>
           </button>
           <view v-else class="room-seat-avatar">
-            <image v-if="seat.member?.avatarUrl" class="room-seat-photo" :src="seat.member.avatarUrl" mode="aspectFill"
-              :aria-label="seat.member.name + '的头像'" />
+            <image v-if="member?.avatarUrl && true" class="room-seat-photo" :src="member.avatarUrl" mode="aspectFill"
+              :aria-label="member.name + '的头像'" />
             <view v-else class="avatar-placeholder" aria-hidden="true"></view>
           </view>
           <view class="room-seat-person">
             <view class="room-seat-head">
-              <text class="room-seat-wind">{{ seat.wind }}</text>
-              <text v-if="seat.index === snapshot.viewerSeat" class="room-meta">你</text>
+              <text class="room-seat-wind">{{ wind }}</text>
+              <text v-if="index === snapshot.viewerSeat" class="room-meta">你</text>
             </view>
-            <text class="room-seat-name">{{ seat.member?.name || '空位' }}</text>
+            <text class="room-seat-name">{{ member?.name || '空位' }}</text>
             <view v-if="editable" class="room-seat-actions">
-              <button v-if="selectedSeat !== null && selectedSeat !== seat.index" class="room-button compact"
-                :disabled="Boolean(pending)" @tap="moveSeat(seat.index)">
-                {{ seat.member ? '交换' : '移到这里' }}
+              <button v-if="selectedSeat !== null && selectedSeat !== index" class="room-button compact"
+                :disabled="Boolean(pending)" @tap="moveSeat(index)">
+                {{ member ? '交换' : '移到这里' }}
               </button>
-              <button v-else-if="seat.member" class="room-button compact" :disabled="Boolean(pending)" @tap="chooseSeat(seat.index)">
-                {{ selectedSeat === seat.index ? '取消' : '调座' }}
+              <button v-else-if="member && true" class="room-button compact" :disabled="Boolean(pending)" @tap="chooseSeat(index)">
+                {{ selectedSeat === index ? '取消' : '调座' }}
               </button>
-              <button v-if="seat.member && seat.index !== snapshot.viewerSeat && selectedSeat === null"
-                class="room-button compact danger" :disabled="Boolean(pending)" @tap="removeMember(seat.index, seat.member.name)">移出</button>
+              <button v-if="member && index !== snapshot.viewerSeat && selectedSeat === null"
+                class="room-button compact danger" :disabled="Boolean(pending)" @tap="removeMember(index, member.name)">移出</button>
             </view>
           </view>
         </view>
@@ -307,25 +308,25 @@ function startMatch() {
       <text v-if="selectedSeat !== null" class="room-meta room-seat-help">请选择要换到的座位。</text>
       <text v-else class="room-meta room-seat-help">头像可选，仅向本房间的选手显示。</text>
     </view>
-    <text v-else-if="connection === 'loading' && roomId" class="room-meta room-empty">正在读取房间…</text>
+    <text v-else-if="connection === 'loading' && roomId && true" class="room-meta room-empty">正在读取房间…</text>
 
     <view v-if="snapshot?.owner && snapshot.status === 'waiting'" class="room-entry-panel">
       <view class="room-invite-actions">
-        <button v-if="invitation" class="room-button" open-type="share" :disabled="!editable || Boolean(pending)">分享邀请</button>
+        <button v-if="invitation && true" class="room-button" open-type="share" :disabled="!editable || Boolean(pending)">分享邀请</button>
         <button class="room-button" :loading="pending === 'invite'" :disabled="!editable || Boolean(pending)" @tap="prepareInvite">
           {{ invitation ? '换发邀请' : '生成邀请' }}
         </button>
       </view>
-      <text v-if="invitation" class="room-meta room-seat-help">邀请有效至 {{ formatTimestamp(invitation.expiresAt) }}</text>
+      <text v-if="invitation && true" class="room-meta room-seat-help">邀请有效至 {{ formatTimestamp(invitation.expiresAt) }}</text>
       <view class="room-code-panel">
         <text class="room-section-title">微信扫码加入</text>
-        <template v-if="roomCode">
+        <template v-if="roomCode && true">
           <image class="room-code-image" :src="roomCode.imageUrl" mode="aspectFit" aria-label="扫一扫加入房间的小程序码" />
           <text class="room-meta">房间码有效至 {{ formatTimestamp(roomCode.expiresAt) }}</text>
         </template>
         <text v-else-if="roomCodeLoading" class="room-meta" aria-live="polite">正在生成房间码…</text>
         <template v-else>
-          <text v-if="roomCodeError" class="room-error" aria-live="polite">{{ roomCodeError }}</text>
+          <text v-if="roomCodeError && true" class="room-error" aria-live="polite">{{ roomCodeError }}</text>
           <button class="room-button compact" :disabled="!editable" @tap="retryRoomCode">{{ roomCodeError ? '重新生成' : '生成房间码' }}</button>
         </template>
       </view>

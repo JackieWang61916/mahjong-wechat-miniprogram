@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, shallowRef } from 'vue'
 import { onHide, onShow, onUnload } from '@dcloudio/uni-app'
 import { formatTimestamp, WINDS } from '../../core/matches'
 import { callRoom, getRoomMessage, makeOperationId, RoomError } from '../../room/client'
@@ -11,7 +11,7 @@ const name = ref('')
 const profile = ref<RoomProfile | null>(null)
 const avatar = ref<RoomAvatar>()
 const avatarPreparing = ref(false)
-const rooms = ref<RoomListItem[]>([])
+const rooms = shallowRef<RoomListItem[]>([])
 const listLoading = ref(false)
 const creating = ref(false)
 const opening = ref(false)
@@ -49,7 +49,12 @@ function managementAction(room: RoomListItem): ManagementAction | undefined {
 const roomCards = computed(() => rooms.value.map((room) => {
   const pending = pendingManagement.has(room.roomId)
   const action = managementAction(room)
-  return { room, actionLabel: pending ? '重试确认' : action ? managementActions[action].label : '' }
+  return {
+    room,
+    title: room.match?.name || roomNames(room),
+    expires: formatTimestamp(room.expiresAt),
+    actionLabel: pending ? '重试确认' : action ? managementActions[action].label : '',
+  }
 }))
 
 onShow(() => {
@@ -251,7 +256,7 @@ function roomNames(room: RoomListItem): string {
     <text class="room-entry-description">邀请三位选手入座。房主录分，四人同步查看成绩。</text>
     <button class="room-button full" :loading="scanning" :disabled="scanning || opening || creating || Boolean(managing)"
       @tap="scanToJoin">扫码加入</button>
-    <text v-if="scanError" class="room-error" aria-live="polite">{{ scanError }}</text>
+    <text v-if="scanError && true" class="room-error" aria-live="polite">{{ scanError }}</text>
 
     <view class="room-entry-panel">
       <text class="room-section-title">创建房间</text>
@@ -261,7 +266,7 @@ function roomNames(room: RoomListItem): string {
       <button class="room-button primary full" :loading="creating" :disabled="creating || opening || Boolean(managing) || avatarPreparing" @tap="createRoom">
         {{ pendingCreate ? '重试创建房间' : '创建并入座' }}
       </button>
-      <text v-if="actionError" class="room-error">{{ actionError }}</text>
+      <text v-if="actionError && true" class="room-error">{{ actionError }}</text>
     </view>
 
     <view class="room-entry-panel">
@@ -269,24 +274,24 @@ function roomNames(room: RoomListItem): string {
         <text class="room-section-title">我的房间</text>
         <button class="room-button compact" :disabled="listLoading || Boolean(managing)" @tap="refreshRooms">刷新</button>
       </view>
-      <text v-if="managementError" class="room-error" aria-live="polite">{{ managementError }}</text>
+      <text v-if="managementError && true" class="room-error" aria-live="polite">{{ managementError }}</text>
       <text v-if="pendingManagement.size && !managing" class="room-error" aria-live="polite">有房间操作尚未收到结果，请重试确认。</text>
-      <text v-if="listError" class="room-error">{{ listError }}</text>
+      <text v-if="listError && true" class="room-error">{{ listError }}</text>
       <text v-else-if="listLoading && !rooms.length" class="room-meta room-empty">正在读取房间…</text>
       <text v-else-if="!rooms.length" class="room-meta room-empty">这里会显示你已加入且仍有效的房间。</text>
       <view v-if="rooms.length" class="room-list">
-        <view v-for="{ room, actionLabel } in roomCards" :key="room.roomId" class="room-list-card">
+        <view v-for="{ room, title, expires, actionLabel } in roomCards" :key="room.roomId" class="room-list-card">
           <button class="room-list-item" :disabled="opening || Boolean(managing)" @tap="openRoom(room)">
             <view class="room-list-title">
-              <text class="room-list-name">{{ room.match?.name || roomNames(room) }}</text>
+              <text class="room-list-name">{{ title }}</text>
               <text class="room-list-status">{{ statusLabels[room.status] }}</text>
             </view>
             <text class="room-meta">
               {{ room.owner ? '房主' : `${WINDS[room.viewerSeat]}座` }} · {{ room.members.length }}/4 人
             </text>
-            <text class="room-meta">有效至 {{ formatTimestamp(room.expiresAt) }}</text>
+            <text class="room-meta">有效至 {{ expires }}</text>
           </button>
-          <view v-if="actionLabel" class="room-list-actions">
+          <view v-if="actionLabel && true" class="room-list-actions">
             <button class="room-button compact" :class="{ danger: room.status === 'waiting' }"
               :loading="managing === room.roomId" :disabled="Boolean(managing) || opening || creating" @tap="manageRoom(room)">
               {{ actionLabel }}

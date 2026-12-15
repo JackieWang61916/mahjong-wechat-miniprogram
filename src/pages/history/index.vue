@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, shallowRef } from 'vue'
-import { onShareAppMessage, onShow } from '@dcloudio/uni-app'
+import { shallowRef, watch } from 'vue'
+import { onHide, onReachBottom, onShareAppMessage, onShow, onUnload } from '@dcloudio/uni-app'
 import BottomNav from '../../components/BottomNav.vue'
 import { getAppShareMessage, openMatch } from '../../adapters/navigation'
 import { loadMatches, deleteMatch } from '../../adapters/storage'
@@ -8,7 +8,7 @@ import { showMessage } from '../../adapters/feedback'
 import { useLanguage } from '../../adapters/language'
 import { formatMatchName, formatTimestamp, rankedPlayers, type MatchRecord } from '../../core/matches'
 
-const { tr } = useLanguage()
+const { tr, language } = useLanguage()
 // #ifdef MP-WEIXIN
 onShareAppMessage(getAppShareMessage)
 // #endif
@@ -23,23 +23,104 @@ function historyTime(match: MatchRecord) {
   return `${time} · ${match.name}`
 }
 
-const savedMatches = shallowRef<readonly MatchRecord[]>([])
-const matches = computed(() => savedMatches.value.map(match => ({
-  id: match.id,
-  finished: Boolean(match.endTime),
-  time: historyTime(match),
-  players: rankedPlayers(match).map(player => ({
-    ...player,
-    name: match.names[player.seat] || tr(player.name, englishSeats[player.seat]),
-    rank: tr(`第${player.rank}名`, englishRanks[player.rank] ?? '—'),
-  })),
-})))
-function refresh() { savedMatches.value = loadMatches() }
-onShow(refresh)
-function removeMatch(id: string) {
+function card(match: MatchRecord) {
+  return {
+    id: match.id,
+    finished: Boolean(match.endTime),
+    time: historyTime(match),
+    players: rankedPlayers(match).map(player => ({
+      score: player.score,
+      name: match.names[player.seat] || tr(player.name, englishSeats[player.seat]),
+      rank: tr(`第${player.rank}名`, englishRanks[player.rank] ?? '—'),
+    })),
+  }
+}
+
+const firstBatch = 20
+const maxBatch = 1000
+const batches = shallowRef<ReturnType<typeof card>[][]>([])
+let saved: MatchRecord[] = []
+let shown = 0
+let visible = false
+let revision = 0
+
+// 按 UTF-16 长度估算传输量，预留四席分数、标签和路径开销。ID 同时用于键和两个按钮。
+function batchLength(start: number, limit = maxBatch) {
+  let budget = 512 * 1024
+  const end = Math.min(start + limit, saved.length)
+  for (let i = start; i < end; i++) {
+    const { id, name, names } = saved[i]
+    const length = 3 * id.length + name.length + names.reduce((n, s) => n + s.length, 0)
+    budget -= 280 + length * 3
+    if (budget < 0) return Math.max(1, i - start)
+  }
+  return end - start
+}
+
+function take(size: number) {
+  const rows = saved.slice(shown, shown + size)
+  shown += rows.length
+  return rows.map(card)
+}
+
+function project(deletedId?: string) {
+  // #ifdef MP-WEIXIN
+  // uni-app 会重传缩短的数组。大列表保留已展开的批次，删除时只缩短所在批次。
+  const first = batchLength(0)
+  if (saved.length > first) {
+    const sizes = batches.value.map(rows => deletedId ? rows.filter(row => row.id !== deletedId).length : rows.length)
+    let count = 0
+    for (const size of sizes) {
+      if (batchLength(count, size) < size) {
+        count = 0
+        break
+      }
+      count += size
+    }
+    shown = 0
+    batches.value = count < firstBatch ? [take(Math.min(firstBatch, first))] : sizes.map(take)
+    return
+  }
+  // #endif
+  // 常规列表一次展示。H5 由 #app 容器滚动，不能依赖页面触底事件。
+  shown = saved.length
+  batches.value = shown ? [saved.map(card)] : []
+}
+
+function refresh(deletedId?: string) {
+  saved = loadMatches()
+  revision++
+  project(deletedId)
+}
+function hide() { visible = false }
+onHide(hide)
+onUnload(hide)
+onShow(() => {
+  visible = true
+  refresh()
+})
+watch(language, () => { if (visible) project() })
+// #ifdef MP-WEIXIN
+onReachBottom(() => {
+  if (!visible || shown >= saved.length) return
+  batches.value = batches.value.concat([take(batchLength(shown))])
+})
+// #endif
+
+// 只在列表注册一次事件，避免重排后旧行的闭包留在页面上。
+type MatchTap = {
+  target?: { dataset?: { open?: string, remove?: string } }
+  currentTarget?: { dataset?: { revision?: string | number } }
+}
+function onMatchTap(event: MatchTap) {
+  if (!visible || Number(event.currentTarget?.dataset?.revision) !== revision) return
+  const { open, remove } = event.target?.dataset ?? {}
+  const id = open || remove
+  if (!id || !batches.value.some(rows => rows.some(row => row.id === id))) return
+  if (open) return openMatch(id)
   try {
     deleteMatch(id)
-    refresh()
+    refresh(id)
   } catch {
     showMessage(tr('删除失败，请重试', 'Could not delete the match. Try again.'))
   }
@@ -48,31 +129,43 @@ function removeMatch(id: string) {
 
 <template>
   <view class="history-page">
-    <view v-if="matches.length" class="match-list">
-      <view v-for="match in matches" :key="match.id" class="match-card">
-        <view class="match-head">
-          <view class="match-time">
-            <text class="row-label">{{ tr('时间', 'Time') }}</text>
-            <text class="match-name">{{ match.time }}</text>
+    <view v-if="batches.length" class="match-list" :data-revision="revision" @tap="onMatchTap">
+      <template v-for="(rows, index) in batches" :key="index">
+        <view v-for="match in rows" :key="match.id" class="match-card">
+          <view class="match-head">
+            <view class="match-time">
+              <text class="row-label">{{ tr('时间', 'Time') }}</text>
+              <text class="match-name">{{ match.time }}</text>
+            </view>
+            <view class="match-actions">
+              <button class="small-button" hover-class="open-pressed" :data-open="match.id">{{ match.finished ? tr('查看', 'View') : tr('继续', 'Continue') }}</button>
+              <button class="delete-button" hover-class="delete-pressed" :data-remove="match.id">{{ tr('删除', 'Delete') }}</button>
+            </view>
           </view>
-          <view class="match-actions">
-            <button class="small-button" hover-class="open-pressed" @tap="openMatch(match.id)">{{ match.finished ? tr('查看', 'View') : tr('继续', 'Continue') }}</button>
-            <button class="delete-button" hover-class="delete-pressed" @tap="removeMatch(match.id)">{{ tr('删除', 'Delete') }}</button>
+          <!-- 固定四席直接绑定文本，省去每局三次数组循环和十二个重复的座次键。 -->
+          <view class="match-row">
+            <text class="row-label">{{ tr('选手姓名', 'Player') }}</text>
+            <text class="player-name">{{ match.players[0].name }}</text>
+            <text class="player-name">{{ match.players[1].name }}</text>
+            <text class="player-name">{{ match.players[2].name }}</text>
+            <text class="player-name">{{ match.players[3].name }}</text>
+          </view>
+          <view class="match-row">
+            <text class="row-label">{{ tr('分数', 'Score') }}</text>
+            <text class="player-score">{{ match.players[0].score }}</text>
+            <text class="player-score">{{ match.players[1].score }}</text>
+            <text class="player-score">{{ match.players[2].score }}</text>
+            <text class="player-score">{{ match.players[3].score }}</text>
+          </view>
+          <view class="match-row">
+            <text class="row-label">{{ tr('名次', 'Rank') }}</text>
+            <text>{{ match.players[0].rank }}</text>
+            <text>{{ match.players[1].rank }}</text>
+            <text>{{ match.players[2].rank }}</text>
+            <text>{{ match.players[3].rank }}</text>
           </view>
         </view>
-        <view class="match-row">
-          <text class="row-label">{{ tr('选手姓名', 'Player') }}</text>
-          <text v-for="player in match.players" :key="player.seat" class="player-name">{{ player.name }}</text>
-        </view>
-        <view class="match-row">
-          <text class="row-label">{{ tr('分数', 'Score') }}</text>
-          <text v-for="player in match.players" :key="player.seat" class="player-score">{{ player.score }}</text>
-        </view>
-        <view class="match-row">
-          <text class="row-label">{{ tr('名次', 'Rank') }}</text>
-          <text v-for="player in match.players" :key="player.seat">{{ player.rank }}</text>
-        </view>
-      </view>
+      </template>
     </view>
     <view v-else class="empty-card">
       <text class="empty-icon">○</text>

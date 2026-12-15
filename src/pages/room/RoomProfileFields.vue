@@ -62,7 +62,7 @@ async function chooseAvatar(event: { detail?: { avatarUrl?: string } }) {
   <view class="profile-fields">
     <button class="profile-avatar" open-type="chooseAvatar" :disabled="disabled || preparing"
       :loading="preparing" :aria-label="avatarUrl ? '更换头像' : '选择头像，选填'" @chooseavatar="chooseAvatar">
-      <image v-if="avatarUrl" class="profile-avatar-photo" :src="avatarUrl" mode="aspectFill" />
+      <image v-if="avatarUrl && true" class="profile-avatar-photo" :src="avatarUrl" mode="aspectFill" />
       <text v-else>选头像</text>
     </button>
     <view class="profile-name">
@@ -71,7 +71,7 @@ async function chooseAvatar(event: { detail?: { avatarUrl?: string } }) {
         placeholder="输入或选用微信昵称" :disabled="disabled" confirm-type="done"
         @input="updateNickname" @change="updateNickname" @confirm="confirmNickname" />
     </view>
-    <text v-if="avatarError" class="profile-avatar-error" aria-live="polite">{{ avatarError }}</text>
+    <text v-if="avatarError && true" class="profile-avatar-error" aria-live="polite">{{ avatarError }}</text>
   </view>
 </template>
 

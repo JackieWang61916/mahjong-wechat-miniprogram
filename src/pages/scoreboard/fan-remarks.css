@@ -1,0 +1,53 @@
+.remark-scroll { width: 100%; height: 100%; }
+.multi-remark {
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100%;
+  margin: 0;
+  padding: 0 1px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  /* 两行、三行都按三行高度和五个汉字加斜杠的宽度计算，超过三行仍可滚动。 */
+  font-size: min(13px, calc((var(--fit-width) - 4px) / 5.65),
+    max(5.8px, calc((100vh - var(--bottom-nav-space) - 60px) / 80)));
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+.remark-line {
+  display: block;
+  max-width: 100%;
+  flex: none;
+  white-space: nowrap;
+}
+@supports (container-type: size) and (font-size: 1cqh) {
+  .multi-remark {
+    font-size: min(13px, calc((100cqw - 4px) / 5.65), calc((100cqh - 1px) / 3.6));
+  }
+}
+.is-english .multi-remark {
+  padding: 1px 2px;
+  letter-spacing: normal;
+  font-size: clamp(9px, calc(var(--score-vh, 1vh) * 1.4), 13px);
+  line-height: 1.15;
+}
+@supports (container-type: size) and (font-size: 1cqh) {
+  .is-english .multi-remark { font-size: clamp(9px, 36cqh, 13px); }
+}
+.is-english .remark-line {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 四列番种选择区还需预留弹窗边距、列间距与按钮内边距。 */
+.fan-option.fan-length-5 {
+  white-space: nowrap;
+  font-size: min(10px, calc((100vw - 104px) / 20));
+}

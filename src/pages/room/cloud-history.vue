@@ -36,6 +36,7 @@ const legacyPageSize = 20
 const deleteLimit = 20
 const displayBatch = 100
 const displayLimit = ref(displayBatch)
+const listRevision = ref(0)
 const filtering = computed(() => Boolean(filter.value.date || filter.value.player))
 const searching = computed(() => filtering.value && loading.value)
 let legacyHistory = false
@@ -69,12 +70,14 @@ const detail = computed(() => {
 onShow(() => {
   visible = true
   viewGeneration++
+  listRevision.value++
   void loadHistory()
   if (selectingLocal.value) readLocalMatches()
 })
 
 function invalidateView() {
   viewGeneration++
+  if (visible) listRevision.value++
   historyRequest++
   loading.value = false
 }
@@ -161,15 +164,19 @@ function pageBuffer<T>(list: ShallowRef<T[]>, key: (item: T) => string, more: bo
   const stream = !list.value.length
   return (items: T[], done: boolean) => {
     let changed = false
+    let replaced = false
     for (const item of items) {
       const id = key(item)
       const index = positions.get(id) ?? rows.length
       if (more && index < list.value.length) continue
+      if (index < rows.length) replaced = true
       positions.set(id, index)
       rows[index] = item
       if (index < displayLimit.value) changed = true
     }
     if (done || (stream && changed)) {
+      // 追加不会改变已有行的含义。替换同 ID 的版本时，丢弃旧视图排队中的点击。
+      if (!more && (!stream || replaced)) listRevision.value++
       if (more) {
         displayLimit.value = Math.max(displayLimit.value, rows.length)
       } else if (!stream && displayLimit.value > displayBatch &&
@@ -234,6 +241,7 @@ async function loadHistory(more = false): Promise<void> {
 }
 
 function readLocalMatches() {
+  listRevision.value++
   localError.value = ''
   try {
     localMatches.value = loadMatches()
@@ -328,6 +336,7 @@ function endSelection() {
 }
 
 function toggleSelectionMode() {
+  listRevision.value++
   // 页首切换批量管理会改动每张卡片的操作区。后续卡片仍从缓存触底显示。
   displayLimit.value = displayBatch
   if (selectingBackups.value) endSelection()
@@ -350,15 +359,64 @@ function toggleSelected(backup: PersonalMatchBackup) {
 }
 
 function startRename(backup: PersonalMatchBackup) {
+  listRevision.value++
   renamingBackup.value = backup
   renameDraft.value = backup.match.name
   renameError.value = ''
 }
 
 function cancelRename() {
+  if (renamingBackup.value) listRevision.value++
   renamingBackup.value = undefined
   renameDraft.value = ''
   renameError.value = ''
+}
+
+// 固定面板监听器，避免 uni-app 将行序号与 ID 拼入每个事件名。
+type HistoryTap = {
+  target: { dataset?: { action?: string; id?: string; index?: number | string } }
+  currentTarget: { dataset: { revision: number | string } }
+  mark?: { id: string; version: number | string; time: number | string }
+}
+
+function tapHistory({ target, currentTarget, mark }: HistoryTap) {
+  const { action, id: targetId, index } = target.dataset || {}
+  if (!action || !visible || saving.value || Number(currentTarget.dataset.revision) !== listRevision.value) return
+  if (active.value === 'archive') {
+    if (action === 'hide' && targetId && archiveCards.value.some((room) => room.roomId === targetId)) {
+      void hideArchive(targetId)
+    }
+    return
+  }
+  const position = Number(index)
+  if (!Number.isInteger(position)) return
+  if (action === 'backup') {
+    const match = localMatches.value[position]
+    if (selectingLocal.value && match && match.id === targetId) void backupMatch(match)
+    return
+  }
+  // 索引只用于定位本代卡片。微信的 mark 在整个卡片上共享，长 ID 和版本只需传一次。
+  const row = personalCards.value[position]
+  if (!row) return
+  const { id, backup } = row
+  if (mark && (mark.id !== id || Number(mark.version) !== backup.version || Number(mark.time) !== backup.backedUpAt)) return
+  if (selectingBackups.value) {
+    if (action === 'select') toggleSelected(backup)
+  } else if (renamingId.value === id) {
+    if (action === 'save') void renameBackup()
+    if (action === 'cancel') cancelRename()
+  } else if (action === 'detail') expanded.value = expanded.value === id ? '' : id
+  else if (action === 'restore') void restoreMatch(backup.match)
+  else if (action === 'rename') startRename(backup)
+  else if (action === 'delete') void deleteBackups([backup])
+}
+
+function editRename(event: Event) {
+  const { id, revision } = (event.currentTarget as HTMLElement).dataset
+  if (!visible || saving.value || id !== renamingId.value || Number(revision) !== listRevision.value) return
+  const value = (event as CustomEvent<{ value: string }>).detail?.value
+  if (typeof value === 'string') renameDraft.value = value
+  if (event.type === 'confirm') void renameBackup()
 }
 
 async function renameBackup() {
@@ -408,6 +466,7 @@ async function deleteBackups(rows: PersonalMatchBackup[]) {
     if (!confirmed || generation !== viewGeneration) return
     await callRoom('deletePersonal', { items: rows.map(backupRevision) })
     if (generation === viewGeneration) {
+      listRevision.value++
       const removed = new Set(rows.map((item) => item.match.id))
       displayLimit.value = displayBatch
       personal.value = personal.value.filter((item) => !removed.has(item.match.id))
@@ -510,7 +569,7 @@ async function restoreMatch(match: MatchRecord) {
 </script>
 
 <template>
-  <view class="room-entry-page">
+  <view class="room-entry-page" :data-revision="listRevision" @tap="tapHistory">
     <view class="history-tabs">
       <button class="room-button" :class="{ primary: active === 'personal' }" :disabled="saving" @tap="selectTab('personal')">个人备份</button>
       <button class="room-button" :class="{ primary: active === 'archive' }" :disabled="saving" @tap="selectTab('archive')">房间归档</button>
@@ -541,10 +600,10 @@ async function restoreMatch(match: MatchRecord) {
         <template v-if="selectingLocal">
           <text v-if="localError" class="room-error" aria-live="polite">{{ localError }}</text>
           <text v-else-if="!localMatches.length" class="room-meta room-empty">本机还没有对局。</text>
-          <view v-for="match in localMatches" :key="match.id" class="history-card">
+          <view v-for="(match, index) in localMatches" :key="match.id" class="history-card">
             <text class="history-name">{{ match.name || dateLabel(match.createdAt) }}</text>
             <text class="room-meta">{{ playerNames(match) }} · {{ match.records.length }} 盘</text>
-            <button class="room-button compact" :disabled="saving" @tap="backupMatch(match)">备份</button>
+            <button class="room-button compact" :disabled="saving" data-action="backup" :data-id="match.id" :data-index="index">备份</button>
           </view>
         </template>
       </view>
@@ -570,33 +629,34 @@ async function restoreMatch(match: MatchRecord) {
         <text v-else-if="!personal.length" class="room-meta room-empty">
           {{ filtering ? '未找到符合条件的对局。' : '还没有个人云备份。' }}
         </text>
-        <view v-for="row in personalCards" :key="row.id" class="history-card">
+        <view v-for="(row, index) in personalCards" :key="row.id" class="history-card"
+          :mark:id="row.id" :mark:version="row.backup.version" :mark:time="row.backup.backedUpAt">
           <text class="history-name">{{ row.title }}</text>
           <text class="room-meta">{{ row.players }} · {{ row.rounds }} 盘</text>
           <text v-if="!!row.date" class="room-meta">对局日期 {{ row.date }}</text>
           <text class="room-meta">备份于 {{ row.time }}</text>
           <button v-if="selectingBackups" class="room-button compact" :class="{ primary: selectedIds.includes(row.id) }"
-            :aria-pressed="selectedIds.includes(row.id)" :disabled="saving" @tap="toggleSelected(row.backup)">
+            :aria-pressed="selectedIds.includes(row.id)" :disabled="saving" data-action="select" :data-index="index">
             {{ selectedIds.includes(row.id) ? '已选' : '选择' }}
           </button>
           <view v-else-if="renamingId === row.id" class="history-rename">
-            <input v-model="renameDraft" class="room-name-input" placeholder="对局名称" :maxlength="200" :disabled="saving"
-              confirm-type="done" @confirm="renameBackup" />
+            <input key="rename" :value="renameDraft" class="room-name-input" placeholder="对局名称" :maxlength="200" :disabled="saving"
+              confirm-type="done" :data-id="row.id" :data-revision="listRevision" @input="editRename" @confirm="editRename" />
             <text v-if="renameError" class="room-error" aria-live="polite">{{ renameError }}</text>
             <view class="history-actions">
-              <button class="room-button compact primary" :disabled="saving" @tap="renameBackup">保存名称</button>
-              <button class="room-button compact" :disabled="saving" @tap="cancelRename">取消</button>
+              <button class="room-button compact primary" :disabled="saving" data-action="save" :data-index="index">保存名称</button>
+              <button class="room-button compact" :disabled="saving" data-action="cancel" :data-index="index">取消</button>
             </view>
           </view>
           <view v-else class="history-actions">
-            <button class="room-button compact" :disabled="saving" @tap="expanded = expanded === row.id ? '' : row.id">
+            <button class="room-button compact" :disabled="saving" data-action="detail" :data-index="index">
               {{ expanded === row.id ? '收起' : '查看' }}
             </button>
-            <button class="room-button compact" :disabled="saving" @tap="restoreMatch(row.backup.match)">恢复到本机</button>
-            <button class="room-button compact" :disabled="saving" @tap="startRename(row.backup)">重命名</button>
-            <button class="room-button compact danger" :disabled="saving" @tap="deleteBackups([row.backup])">删除</button>
+            <button class="room-button compact" :disabled="saving" data-action="restore" :data-index="index">恢复到本机</button>
+            <button class="room-button compact" :disabled="saving" data-action="rename" :data-index="index">重命名</button>
+            <button class="room-button compact danger" :disabled="saving" data-action="delete" :data-index="index">删除</button>
           </view>
-          <view v-if="detail && detail.match.id === row.id" class="history-scores">
+          <view v-if="detail && (detail.match.id === row.id || undefined)" class="history-scores">
             <view class="history-score-row history-score-head">
               <text>盘次</text>
               <text v-for="(wind, seat) in WINDS" :key="wind">{{ detail.match.names[seat] || wind }}</text>
@@ -635,7 +695,7 @@ async function restoreMatch(match: MatchRecord) {
           <text v-if="!!room.date" class="room-meta">对局日期 {{ room.date }}</text>
           <text class="room-meta">结束于 {{ room.time }}</text>
         </navigator>
-        <button class="room-button compact danger" :disabled="saving" @tap="hideArchive(room.roomId)">移出我的归档</button>
+        <button class="room-button compact danger" :disabled="saving" data-action="hide" :data-id="room.roomId">移出我的归档</button>
       </view>
       <button v-if="!!archiveCursor && archives.length <= displayLimit" class="room-button compact full" :loading="loading"
         :disabled="saving || loading" @tap="loadHistory(true)">加载更多</button>

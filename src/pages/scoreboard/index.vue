@@ -374,6 +374,7 @@ function saveScoreRecord() {
   </view>
 </template>
 
+<style scoped src="./fan-remarks.css"></style>
 <style scoped>
 .score-page {
   box-sizing: border-box;
@@ -461,35 +462,6 @@ function saveScoreRecord() {
 .row-button { display: flex; align-items: center; justify-content: center; font-weight: 700; }
 .score-entry-label, .reset-button { font-size: 14px; }
 .reset-button[disabled] { color: #dadee3; background: transparent; }
-.remark-scroll { width: 100%; height: 100%; }
-.multi-remark {
-  display: flex;
-  box-sizing: border-box;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 100%;
-  margin: 0;
-  padding: 1px 2px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
-  font-size: clamp(9px, calc(var(--score-vh, 1vh) * 1.4), 13px);
-  font-weight: 700;
-  line-height: 1.15;
-  text-align: center;
-}
-.remark-line {
-  display: block;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-@supports (container-type: size) and (font-size: 1cqh) {
-  .multi-remark { font-size: clamp(9px, 36cqh, 13px); }
-}
 .reset-message { color: #444; font-size: 14px; line-height: 1.5; }
 .match-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; }
 .save-match { box-sizing: border-box; flex: 0 0 auto; height: 32px; margin: 0; padding: 0 10px; border: 1px solid #c9c9c9; border-radius: 7px; background: rgba(255,255,255,.72); color: #121212; font-size: 13px; font-weight: 700; line-height: 30px; }
@@ -543,7 +515,6 @@ function saveScoreRecord() {
 .fan-option.fan-length-2 { font-size: 14px; }
 .fan-option.fan-length-3 { font-size: 13px; }
 .fan-option.fan-length-4 { font-size: 12px; }
-.fan-option.fan-length-5 { font-size: 10px; }
 .fan-option.selected { border-color: #303030; color: #fff; background: #303030; }
 .fan-option[disabled], .step-button[disabled] { border-color: #ddd; color: #888; background: #f5f5f5; }
 .chase-table { border: 1px solid #ddd; text-align: center; }

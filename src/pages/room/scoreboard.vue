@@ -291,7 +291,8 @@ function toRooms() {
 
 <template>
   <view class="page-shell score-page" :class="{ 'is-english': language === 'en' }">
-    <view v-if="match" class="score-card">
+    <!-- 微信会把条件表达式原值交给视图。只传是否显示，避免重复发送整局和录分草稿。 -->
+    <view v-if="match && true" class="score-card">
       <view class="score-table">
         <view class="info-row info-dark">
           <view class="info-label fit-cell"><text class="fit-text">{{ tr('选手姓名', 'Players') }}</text></view>
@@ -344,7 +345,7 @@ function toRooms() {
               </button>
             </scroll-view>
             <button v-else-if="canEditRow(row) || row < recordCount" class="row-button" @tap="selectRound(row)">
-              <text v-if="remarkLines[row]" class="fit-text">{{ remarkLines[row][0] }}</text>
+              <text v-if="remarkLines[row] && true" class="fit-text">{{ remarkLines[row][0] }}</text>
               <text v-else class="score-entry-label">{{ tr('计分', 'Score') }}</text>
             </button>
           </view>
@@ -374,7 +375,7 @@ function toRooms() {
 
     <ScoreboardNav @refresh="refresh" />
 
-    <view v-if="editorOpen && draft" class="modal-mask">
+    <view v-if="editorOpen && draft && true" class="modal-mask">
       <view class="modal-card score-modal">
         <view class="modal-title">{{ displayRounds[draft.index] }} · {{ tr('计分', 'Score') }}</view>
         <view class="fan-control">
@@ -412,12 +413,12 @@ function toRooms() {
             </view>
           </view>
         </scroll-view>
-        <view v-if="preview" class="room-round-preview">
+        <view v-if="preview && true" class="room-round-preview">
           <text v-for="(points, seat) in preview" :key="seat">{{ windLabels[seat] }} {{ points > 0 ? '+' + points : points }}</text>
         </view>
         <text v-if="submitError || draftError" class="room-notice" aria-live="polite">{{ submitError || draftError }}</text>
         <text v-else-if="reviewing" class="room-notice">{{ tr('比分已更新，请核对后确认。', 'Scores changed. Review before confirming.') }}</text>
-        <text v-else-if="draft.pending" class="room-notice">{{ tr('此盘待确认，重试会核对同一笔记录。', 'Retry checks the same submission.') }}</text>
+        <text v-else-if="draft.pending && true" class="room-notice">{{ tr('此盘待确认，重试会核对同一笔记录。', 'Retry checks the same submission.') }}</text>
         <text v-else-if="canEditFields && !prepared.round" class="room-notice">{{ prepared.message }}</text>
         <view class="modal-actions">
           <button class="ghost-button" @tap.stop="closeScoreEditor">{{ tr('关闭', 'Close') }}</button>
@@ -430,7 +431,7 @@ function toRooms() {
       </view>
     </view>
 
-    <view v-if="detail !== null && activeDetail" class="modal-mask">
+    <view v-if="detail !== null && activeDetail && true" class="modal-mask">
       <view class="modal-card small-modal">
         <view class="modal-title">{{ displayRounds[detail] }} · {{ activeDetail.draw ? tr('荒庄', 'Draw') : fanName(activeDetail) }}</view>
         <text v-if="!activeDetail.draw">{{ activeDetail.fan }}{{ tr('番', ' fan') }} · {{ match?.names[activeDetail.winner] }}</text>
@@ -457,6 +458,7 @@ function toRooms() {
   </view>
 </template>
 
+<style scoped src="../scoreboard/fan-remarks.css"></style>
 <style scoped>
 .score-page {
   box-sizing: border-box;
@@ -540,35 +542,6 @@ function toRooms() {
 .short-remark { --fit-max: 13px; }
 .row-button { display: flex; align-items: center; justify-content: center; font-weight: 700; }
 .score-entry-label { font-size: 14px; }
-.remark-scroll { width: 100%; height: 100%; }
-.multi-remark {
-  display: flex;
-  box-sizing: border-box;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 100%;
-  margin: 0;
-  padding: 1px 2px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
-  font-size: clamp(9px, calc(var(--score-vh, 1vh) * 1.4), 13px);
-  font-weight: 700;
-  line-height: 1.15;
-  text-align: center;
-}
-.remark-line {
-  display: block;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-@supports (container-type: size) and (font-size: 1cqh) {
-  .multi-remark { font-size: clamp(9px, 36cqh, 13px); }
-}
 .match-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; }
 .save-match { box-sizing: border-box; flex: 0 0 auto; height: 32px; margin: 0; padding: 0 10px; border: 1px solid #c9c9c9; border-radius: 7px; background: rgba(255,255,255,.72); color: #121212; font-size: 13px; font-weight: 700; line-height: 30px; }
 .save-pressed { background: #ededed; }
@@ -617,7 +590,6 @@ function toRooms() {
 .fan-option.fan-length-2 { font-size: 14px; }
 .fan-option.fan-length-3 { font-size: 13px; }
 .fan-option.fan-length-4 { font-size: 12px; }
-.fan-option.fan-length-5 { font-size: 10px; }
 .fan-option.selected { border-color: #303030; color: #fff; background: #303030; }
 .fan-option[disabled], .step-button[disabled] { border-color: #ddd; color: #888; background: #f5f5f5; }
 .chase-table { border: 1px solid #ddd; text-align: center; }

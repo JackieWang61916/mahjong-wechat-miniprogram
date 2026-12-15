@@ -23,10 +23,11 @@ test('首次跳转异常、失败或丢失回调后，首页仍可继续导航',
   const messages = []
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const stack = [{ route: 'pages/index/index' }]
+  let saved = []
   globalThis.getCurrentPages = () => stack
   globalThis.uni = {
-    getStorageSync: () => [],
-    setStorageSync() {},
+    getStorageSync: () => saved,
+    setStorageSync: (_key, value) => { saved = structuredClone(value) },
     showToast: ({ title }) => messages.push(title),
     navigateTo(options) {
       requests.push(options)
@@ -38,6 +39,7 @@ test('首次跳转异常、失败或丢失回调后，首页仍可继续导航',
     delete globalThis.getCurrentPages
   })
   openNewMatch()
+  assert.equal(saved.length, 0, '同步跳转失败不能留下空局')
   openSection('history')
   assert.equal(requests[1]?.url, '/pages/history/index')
   requests[1].fail()
@@ -45,7 +47,10 @@ test('首次跳转异常、失败或丢失回调后，首页仍可继续导航',
   assert.match(requests[2].url, /^\/pages\/scoreboard\/index\?id=/)
   openNewMatch()
   assert.equal(requests.length, 3)
+  requests[2].complete()
   t.mock.timers.tick(2500)
+  assert.equal(saved.length, 1, '超时只解锁，微信仍可能晚到')
+  assert.match(messages.at(-1), /等待|仍在|未确认/)
   assert.equal(messages.length, 3)
   openSection('history')
   assert.equal(requests[3]?.url, '/pages/history/index')
@@ -60,7 +65,295 @@ test('首次跳转异常、失败或丢失回调后，首页仍可继续导航',
   requests[4].fail()
   openNewMatch()
   assert.equal(requests.length, 6)
+  assert.equal(requests[5].url, requests[2].url, '超时重试应复用原局')
+  stack.push({ route: 'pages/scoreboard/index', options: { id: saved[0].id } })
   requests[5].success()
+  assert.equal(saved.length, 1)
+})
+
+test('新建迟到、同层替换、重试失败和旧回调均不能误删对局', async (t) => {
+  const { openNewMatch, setPageTitle } = await vite.ssrLoadModule('/src/adapters/navigation.ts')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stack = [{ route: 'pages/index/index' }]
+  const requests = []
+  const notices = []
+  let saved = []
+  globalThis.getCurrentPages = () => stack
+  globalThis.uni = {
+    getStorageSync: () => saved,
+    setStorageSync: (_key, value) => { saved = structuredClone(value) },
+    navigateTo: (request) => requests.push(request),
+    setNavigationBarTitle() {},
+    showToast: ({ title }) => notices.push(title),
+  }
+  t.after(() => { delete globalThis.uni; delete globalThis.getCurrentPages })
+  for (const delay of [1999, 2001, 2250, 7379]) {
+    const count = saved.length
+    openNewMatch()
+    const launch = requests.at(-1)
+    const id = saved[0].id
+    t.mock.timers.tick(delay)
+    assert.equal(saved.length, count + 1)
+    if (delay > 2000) {
+      stack.push({ route: 'pages/scoreboard/index', options: { id: 'other' } })
+      openNewMatch()
+      assert.equal(requests.at(-1).url, launch.url)
+      launch.fail()
+      requests.at(-1).fail()
+      assert.equal(saved[0].id, id)
+      stack.pop()
+    }
+    stack.push({ route: 'pages/scoreboard/index', options: { id } })
+    setPageTitle('赛事计分')
+    launch.success()
+    stack.pop()
+    assert.equal(saved.length, count + 1)
+  }
+  notices.length = 0
+  openNewMatch()
+  const arrived = saved[0]
+  stack[0] = { route: 'pages/scoreboard/index', options: { id: arrived.id } }
+  t.mock.timers.tick(2500)
+  requests.at(-1).fail()
+  assert.equal(saved[0].id, arrived.id)
+  assert.deepEqual(notices, [])
+})
+
+test('迟到回滚与重试均按新建时的存储范围隔离', async (t) => {
+  const { openNewMatch } = await vite.ssrLoadModule('/src/adapters/navigation.ts')
+  const data = new Map()
+  let version = 'trial'
+  let request
+  const stack = [{ route: 'pages/index/index' }]
+  globalThis.getCurrentPages = () => stack
+  globalThis.uni = {
+    getAccountInfoSync: () => ({ miniProgram: { envVersion: version } }),
+    getStorageSync: (key) => data.get(key),
+    setStorageSync: (key, value) => data.set(key, structuredClone(value)),
+    navigateTo: (value) => { request = value },
+    showToast() {},
+  }
+  t.after(() => { delete globalThis.uni; delete globalThis.getCurrentPages })
+  openNewMatch()
+  const trial = data.get('mcr-scoreboard-matches-test')
+  data.set('mcr-scoreboard-matches', structuredClone(trial))
+  version = 'release'
+  request.fail()
+  assert.deepEqual(data.get('mcr-scoreboard-matches'), trial)
+  openNewMatch()
+  stack.push({ route: 'pages/scoreboard/index', options: { id: data.get('mcr-scoreboard-matches')[0].id } })
+  request.success()
+  assert.equal(data.get('mcr-scoreboard-matches').length, 2)
+  assert.equal(data.get('mcr-scoreboard-matches-test').length, 1)
+})
+
+test('成功回调早于页面入栈时只有对应的计分页到达才解除新建锁', async (t) => {
+  const { openNewMatch, openSection, setPageTitle } = await vite.ssrLoadModule('/src/adapters/navigation.ts')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stack = [{ route: 'pages/index/index' }]
+  const requests = []
+  let saved = []
+  globalThis.getCurrentPages = () => stack
+  globalThis.uni = {
+    getStorageSync: () => saved,
+    setStorageSync: (_key, value) => { saved = structuredClone(value) },
+    setNavigationBarTitle() {},
+    navigateTo: (request) => requests.push(request),
+    navigateBack: (request) => requests.push(request),
+    showToast: () => assert.fail('已到达目标，不应显示超时或错误'),
+  }
+  t.after(() => { delete globalThis.uni; delete globalThis.getCurrentPages })
+  openNewMatch()
+  requests[0].success()
+  requests[0].complete({ errMsg: 'navigateTo:ok' })
+  requests[0].fail()
+  openNewMatch()
+  assert.equal(saved.length, 1, '微信先回报成功但尚未入栈时，双点也只创建一份')
+  stack.push({ route: 'pages/scoreboard/index', options: { id: 'other' } })
+  setPageTitle('其他对局')
+  openSection('home')
+  assert.equal(requests.length, 1)
+  stack[1].options.id = saved[0].id
+  setPageTitle('当前对局')
+  openSection('home')
+  assert.equal(requests[1]?.delta, 1)
+  requests[0].fail()
+  requests[1].success()
+  stack.pop()
+  t.mock.timers.tick(2500)
+  assert.equal(saved.length, 1)
+})
+
+test('微信已接受新建后，原页面可转去历史，迟到回调不影响下一次操作', async (t) => {
+  const { openNewMatch, openSection } = await vite.ssrLoadModule('/src/adapters/navigation.ts')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stack = [{ route: 'pages/index/index' }]
+  const requests = []
+  let saved = []
+  globalThis.getCurrentPages = () => stack
+  globalThis.uni = {
+    getStorageSync: () => saved,
+    setStorageSync: (_key, value) => { saved = structuredClone(value) },
+    navigateTo: (request) => requests.push(request),
+  }
+  t.after(() => { delete globalThis.uni; delete globalThis.getCurrentPages })
+  openNewMatch()
+  requests[0].complete({ errMsg: 'navigateTo:ok' })
+  openNewMatch()
+  assert.equal(requests.length, 1)
+  openSection('history')
+  assert.equal(requests[1]?.url, '/pages/history/index')
+  requests[0].fail()
+  openNewMatch()
+  assert.equal(requests.length, 2)
+  requests[1].success()
+  openNewMatch()
+  assert.equal(requests[2].url, requests[0].url)
+  assert.equal(saved.length, 1)
+  stack.push({ route: 'pages/scoreboard/index', options: { id: saved[0].id } })
+  requests[2].success()
+})
+
+test('新建和空历史的计分入口仅回滚本次未打开的空局', async (t) => {
+  const { openNewMatch, openSection } = await vite.ssrLoadModule('/src/adapters/navigation.ts')
+  const stack = [{ route: 'pages/index/index' }]
+  const requests = []
+  const notices = []
+  let saved = []
+  globalThis.getCurrentPages = () => stack
+  globalThis.uni = {
+    getStorageSync: () => structuredClone(saved),
+    setStorageSync: (_key, value) => { saved = structuredClone(value) },
+    navigateTo: (request) => requests.push(request),
+    showToast: ({ title }) => notices.push(title),
+  }
+  t.after(() => { delete globalThis.uni; delete globalThis.getCurrentPages })
+  openSection('score')
+  requests[0].fail()
+  assert.equal(saved.length, 0)
+  const original = newMatchRecord('original', 1000)
+  saved.push(original)
+  openNewMatch()
+  requests[1].complete({ errMsg: 'navigateTo:fail limit exceed' })
+  assert.deepEqual(saved, [original])
+  assert.equal(notices.length, 2)
+  openNewMatch()
+  const created = saved[0]
+  created.names[0] = '已输入'
+  requests[2].fail()
+  assert.deepEqual(saved, [created, original])
+  openNewMatch()
+  const next = saved[0]
+  requests[2].fail()
+  stack.push({ route: 'pages/scoreboard/index', options: { id: next.id } })
+  requests[3].success()
+  assert.deepEqual(saved, [next, created, original])
+})
+
+test('新建失败或找不到对局时有反馈，未确认写入不能直接跳转', async (t) => {
+  const { openNewMatch, goHome } = await vite.ssrLoadModule('/src/adapters/navigation.ts')
+  const notices = []
+  let navigations = 0
+  globalThis.getCurrentPages = () => [{ route: 'pages/index/index' }]
+  globalThis.uni = {
+    getStorageSync: () => '',
+    setStorageSync() {},
+    showToast: ({ title }) => notices.push(title),
+    navigateTo(request) { navigations++; request.success() },
+    reLaunch(request) { request.success?.() },
+  }
+  t.after(() => { delete globalThis.uni; delete globalThis.getCurrentPages })
+  openNewMatch()
+  assert.equal(navigations, 0)
+  assert.match(notices[0], /新建对局失败/)
+  goHome('user')
+  assert.equal(notices.length, 1)
+  goHome()
+  assert.match(notices[1], /对局/)
+})
+
+test('读取瞬时错误可以恢复，未初始化记录和静默写入失败不能误报成功', (t) => {
+  const match = newMatchRecord('one', 1000)
+  let failRead = true
+  let writes = 0
+  globalThis.uni = {
+    getStorageSync() {
+      if (failRead) { failRead = false; throw new Error('busy') }
+      return structuredClone([match])
+    },
+    setStorageSync() { writes++ },
+  }
+  t.after(() => { delete globalThis.uni })
+  assert.deepEqual(loadMatches(), [match])
+  assert.throws(() => updateMatch(newMatchRecord('', 0)))
+  assert.equal(writes, 0)
+  assert.throws(() => updateMatch({ ...match, names: ['甲', '乙', '丙', '丁'] }))
+  assert.throws(() => deleteMatch(match.id))
+  assert.equal(writes, 2)
+})
+
+test('空读后恢复历史，不因微信重排字段拒绝已写入的记录', (t) => {
+  const old = newMatchRecord('old', 1000)
+  const next = { ...newMatchRecord('next', 2000), records: [emptyRound()] }
+  let saved = [old]
+  let blank = true
+  globalThis.uni = {
+    getStorageSync() {
+      if (!blank) return structuredClone(saved)
+      blank = false
+      return ''
+    },
+    setStorageSync(_key, items) {
+      saved = items.map((item) => Object.fromEntries(Object.entries(item).reverse()))
+      blank = true
+    },
+  }
+  t.after(() => { delete globalThis.uni })
+  assert.doesNotThrow(() => updateMatch(next))
+  blank = true
+  assert.deepEqual(loadMatches(), [next, old])
+  globalThis.uni.getStorageSync = () => ''
+  globalThis.uni.getStorageInfoSync = () => ({ keys: ['mcr-scoreboard-matches'] })
+  assert.throws(() => updateMatch(newMatchRecord('third', 3000)))
+  assert.deepEqual(saved, [next, old])
+})
+
+test('计分页持续读盘失败时走缺失对局的回退路径，恢复操作仍须可靠读取', (t) => {
+  const screen = { route: 'pages/scoreboard/index' }
+  const notices = []
+  globalThis.getCurrentPages = () => [screen]
+  globalThis.uni = {
+    getStorageSync: () => { throw new Error('busy') },
+    showToast: ({ title }) => notices.push(title),
+  }
+  t.after(() => { delete globalThis.uni; delete globalThis.getCurrentPages })
+  assert.deepEqual(loadMatches(), [])
+  screen.route = 'pages/history/index'
+  assert.deepEqual(loadMatches(), [])
+  assert.equal(notices.length, 1)
+  screen.route = 'pages/room/cloud-history'
+  assert.throws(() => loadMatches(), /busy/)
+})
+
+test('读取异常、存档格式异常或微信版本未确定时拒绝覆盖历史', (t) => {
+  const record = newMatchRecord('one', 1000)
+  let writes = 0
+  const notices = []
+  globalThis.uni = {
+    getStorageSync: () => { throw new Error('busy') },
+    setStorageSync() { writes++ },
+    showToast: ({ title }) => notices.push(title),
+  }
+  t.after(() => { delete globalThis.uni })
+  assert.doesNotThrow(() => loadMatchCount())
+  assert.throws(() => updateMatch(record))
+  globalThis.uni.getStorageSync = () => 'invalid'
+  assert.throws(() => updateMatch(record))
+  globalThis.uni.getStorageSync = () => ''
+  globalThis.uni.getAccountInfoSync = () => ({ miniProgram: {} })
+  assert.throws(() => updateMatch(record))
+  assert.equal(writes, 0)
+  assert.ok(notices.length)
 })
 
 test('设备信息接口不可用时仍能读取旧版存档', () => {
@@ -191,7 +484,8 @@ test('旧存档可继续计分，重复保存更新原对局，保留其他对�
 
 test('首页计数与历史页兼容相同的旧存档，无需解析盘分', (t) => {
   let saved = [null, {}, [], false, '旧版', { id: 1 }, newMatchRecord('test', 10)]
-  globalThis.uni = { getStorageSync: () => saved }
+  const notices = []
+  globalThis.uni = { getStorageSync: () => saved, showToast: ({ title }) => notices.push(title) }
   t.after(() => { delete globalThis.uni })
 
   assert.equal(loadMatchCount(), loadMatches().length)
@@ -199,6 +493,7 @@ test('首页计数与历史页兼容相同的旧存档，无需解析盘分', (t
   assert.equal(loadMatchCount(), 1)
   saved = 'invalid'
   assert.equal(loadMatchCount(), 0)
+  assert.equal(notices.length, 1)
 })
 
 test('改单局和删除只遍历其他对局的标识，不重建或深拷贝其盘分', (t) => {
