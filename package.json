@@ -12,7 +12,7 @@
     "test:matches": "node --test test/matches.test.mjs",
     "test:fan": "node --test test/fan-validation.test.mjs test/room-scoring.test.mjs",
     "test:all": "npm run typecheck && npm run test:matches && npm run test:fan && npm run test:rooms",
-    "build:room-cloud": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir cloudfunctions/mahjongRoom/scoring src/core/matches.ts src/core/fan-validation.ts src/core/room-fans.ts",
+    "build:room-cloud": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir cloudfunctions/mahjongRoom/scoring src/core/matches.ts src/core/fan-validation.ts",
     "build:room-cloud:prod": "npm run build:room-cloud && node scripts/build-room-cloud-prod.mjs",
     "verify:room-cloud:prod": "node scripts/verify-room-cloud-prod.mjs",
     "test:rooms": "npm run build:room-cloud && node --test --test-concurrency=1 test/room-*.test.mjs"

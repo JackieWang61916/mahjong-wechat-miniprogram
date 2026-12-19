@@ -10,7 +10,7 @@ const vite = await createServer({
 })
 after(() => vite.close())
 const { FAN_NOT_COUNTED_BY, FAN_SHORTCUTS, validateFanSelection } = await vite.ssrLoadModule('/src/core/fan-validation.ts')
-const { ROOM_FAN_OPTIONS } = await vite.ssrLoadModule('/src/core/room-fans.ts')
+const { FAN_OPTIONS } = await vite.ssrLoadModule('/src/core/fans.ts')
 
 test('番种组合自动去重并计算最低建议番数', () => {
   const result = validateFanSelection([59, 59, 60], 8)
@@ -50,9 +50,9 @@ test('常用快捷组合使用同一套番种 ID', () => {
 })
 
 test('补充细则新增14个番种和杠类、暗刻类计数上限', () => {
-  assert.deepEqual(ROOM_FAN_OPTIONS.filter(({ id }) => id >= 69).map(({ id }) => id).sort((a, b) => a - b),
+  assert.deepEqual(FAN_OPTIONS.filter(({ id }) => id >= 69).map(({ id }) => id).sort((a, b) => a - b),
     Array.from({ length: 14 }, (_, index) => index + 69))
-  assert.equal(ROOM_FAN_OPTIONS.find(({ id }) => id === 82).name, '明暗杠')
+  assert.equal(FAN_OPTIONS.find(({ id }) => id === 82).name, '明暗杠')
   const kongs = validateFanSelection([5, 17, 53, 57, 62, 74, 82], 88)
   assert.equal(kongs.effectiveIds.length, 1)
   assert.ok(kongs.warnings.some(({ code }) => code === 'group-cap'))
@@ -65,8 +65,8 @@ test('补充细则新增14个番种和杠类、暗刻类计数上限', () => {
 })
 
 test('68 个应用番种与官方不计番映射逐项覆盖', () => {
-  assert.equal(ROOM_FAN_OPTIONS.length, 82)
-  assert.deepEqual(ROOM_FAN_OPTIONS.map(({ id }) => id).sort((a, b) => a - b), Array.from({ length: 82 }, (_, index) => index + 1))
+  assert.equal(FAN_OPTIONS.length, 82)
+  assert.deepEqual(FAN_OPTIONS.map(({ id }) => id).sort((a, b) => a - b), Array.from({ length: 82 }, (_, index) => index + 1))
   const expected = {
     1: [38, 48, 65, 66, 73], 2: [54, 67], 3: [50], 4: [22, 56, 59], 6: [22, 56, 59], 7: [51, 56, 59],
     8: [48, 55, 63, 73], 9: [38, 73], 10: [54, 67], 11: [48, 55, 73], 12: [56],
@@ -77,7 +77,7 @@ test('68 个应用番种与官方不计番映射逐项覆盖', () => {
   assert.deepEqual(FAN_NOT_COUNTED_BY, expected)
   for (const [parentText, children] of Object.entries(expected)) {
     const parent = Number(parentText)
-    const parentFan = Math.max(8, ROOM_FAN_OPTIONS.find(({ id }) => id === parent).fan)
+    const parentFan = Math.max(8, FAN_OPTIONS.find(({ id }) => id === parent).fan)
     for (const child of children) {
       const result = validateFanSelection([parent, child], parentFan)
       assert.equal(result.ok, true, `${parent}/${child}`)

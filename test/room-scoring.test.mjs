@@ -10,7 +10,7 @@ const vite = await createServer({
 })
 after(() => vite.close())
 const { prepareRoomRound, roomRoundDraftKey } = await vite.ssrLoadModule('/src/room/scoring.ts')
-const { roomFanName, toggleRoomFan } = await vite.ssrLoadModule('/src/core/room-fans.ts')
+const { fanName, toggleRoundFan } = await vite.ssrLoadModule('/src/core/matches.ts')
 
 const fields = { winner: 1, discarder: 3, fan: 12, fanIds: [35], adjustments: [0, -2, 2, 0] }
 
@@ -32,10 +32,10 @@ test('room draw sends only the four adjustments', () => {
 
 test('多人房间可以切换补充番种并显示其名称', () => {
   const record = { ...fields, fan: 8, fanIds: [] }
-  const selected = toggleRoomFan(record, 69)
+  const selected = toggleRoundFan(record, 69)
   assert.deepEqual(selected.fanIds, [69])
-  assert.equal(roomFanName(selected), '一般高')
-  const next = toggleRoomFan(selected, 69)
+  assert.equal(fanName(selected), '一般高')
+  const next = toggleRoundFan(selected, 69)
   assert.deepEqual(next.fanIds, [])
 })
 

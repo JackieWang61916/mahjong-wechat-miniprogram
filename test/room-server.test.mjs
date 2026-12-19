@@ -13,7 +13,6 @@ const vite = await createServer({
 })
 after(() => vite.close())
 const rules = await vite.ssrLoadModule('/src/core/matches.ts')
-const { ROOM_FAN_OPTIONS } = await vite.ssrLoadModule('/src/core/room-fans.ts')
 const day = 24 * 60 * 60 * 1000
 
 function fixture({ generateRoomCode } = {}) {
@@ -69,7 +68,7 @@ function fixture({ generateRoomCode } = {}) {
       return promise
     },
   }
-  const service = createRoomService(repository, { ...rules, FAN_OPTIONS: ROOM_FAN_OPTIONS }, {
+  const service = createRoomService(repository, rules, {
     now: () => now,
     makeToken: () => createHash('sha256').update(String(++invitations)).digest('hex').slice(0, 48),
     generateRoomCode,

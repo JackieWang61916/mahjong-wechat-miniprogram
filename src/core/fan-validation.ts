@@ -1,8 +1,8 @@
-import { ROOM_FAN_OPTIONS } from './room-fans'
+import { FAN_OPTIONS } from './fans'
 
 export const MINIMUM_FAN = 8
 
-type FanOption = (typeof ROOM_FAN_OPTIONS)[number]
+type FanOption = (typeof FAN_OPTIONS)[number]
 export type FanValidationIssue = {
   code: string
   message: string
@@ -69,7 +69,7 @@ const FOUR_SEQUENCE_PARENTS = [13, 14, 16, 29]
 const THREE_SEQUENCE_PARENTS = [23, 28, 30, 39, 41, 42]
 const GENERAL_SEQUENCE_FANS = [69, 70, 71, 72]
 
-const options = new Map<number, FanOption>(ROOM_FAN_OPTIONS.map((option) => [option.id, option]))
+const options = new Map<number, FanOption>(FAN_OPTIONS.map((option) => [option.id, option]))
 
 function issue(code: string, message: string, fanIds: number[]): FanValidationIssue {
   return { code, message, fanIds }

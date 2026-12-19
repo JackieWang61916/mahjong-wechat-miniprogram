@@ -15,5 +15,9 @@ export const FAN_OPTIONS = [
   { id: 55, name: '全带幺', fan: 4 }, { id: 56, name: '不求人', fan: 4 }, { id: 57, name: '双明杠', fan: 4 }, { id: 58, name: '和绝张', fan: 4 },
   { id: 59, name: '门清', fan: 2 }, { id: 60, name: '平和', fan: 2 }, { id: 61, name: '断幺', fan: 2 }, { id: 62, name: '暗杠', fan: 2 }, { id: 63, name: '双同刻', fan: 2 },
   { id: 64, name: '双暗刻', fan: 2 }, { id: 65, name: '圈风刻', fan: 2 }, { id: 66, name: '门风刻', fan: 2 }, { id: 67, name: '箭刻', fan: 2 }, { id: 68, name: '四归一', fan: 2 },
+  { id: 82, name: '明暗杠', fan: 5 },
+  { id: 69, name: '一般高', fan: 1 }, { id: 70, name: '喜相逢', fan: 1 }, { id: 71, name: '连六', fan: 1 }, { id: 72, name: '老少副', fan: 1 },
+  { id: 73, name: '幺九刻', fan: 1 }, { id: 74, name: '明杠', fan: 1 }, { id: 75, name: '缺一门', fan: 1 }, { id: 76, name: '无字', fan: 1 },
+  { id: 77, name: '边张', fan: 1 }, { id: 78, name: '坎张', fan: 1 }, { id: 79, name: '单调将', fan: 1 }, { id: 80, name: '自摸', fan: 1 }, { id: 81, name: '花牌', fan: 1 },
 ]
 export const FAN_GROUPS = Array.from(new Set(FAN_OPTIONS.map((fan) => fan.fan))).sort((a, b) => a - b).map((fan) => ({ fan, items: FAN_OPTIONS.filter((item) => item.fan === fan) }))
