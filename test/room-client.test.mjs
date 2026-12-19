@@ -71,6 +71,17 @@ test('迟到的旧版本及其他房间的响应无法回写当前比分', async
   assert.equal(acceptRoomSnapshot('a', base, { ...base, version: 6 }).version, 6)
 })
 
+test('等待房间的无变化轮询逐步退避，录分中的房间保持三秒同步', async () => {
+  const { roomPollDelay } = await vite.ssrLoadModule('/src/room/useRoom.ts')
+  assert.equal(roomPollDelay('waiting', 0, 0), 3000)
+  assert.equal(roomPollDelay('waiting', 1, 0), 6000)
+  assert.equal(roomPollDelay('waiting', 2, 0), 6000)
+  assert.equal(roomPollDelay('waiting', 99, 0), 6000)
+  assert.equal(roomPollDelay('playing', 99, 0), 3000)
+  assert.equal(roomPollDelay('waiting', 0, 1), 6000)
+  assert.equal(roomPollDelay('waiting', 0, 5), 30000)
+})
+
 test('扫码只接受当前小程序加入页携带的房间码', async () => {
   const { roomCodeFromScanPath, roomCodeScene } = await vite.ssrLoadModule('/src/pages/room/page-path.ts')
   const scene = 'aBCdeFGhijklMNOP_0123456789uvw-x'

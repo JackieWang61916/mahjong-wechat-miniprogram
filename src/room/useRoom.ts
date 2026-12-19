@@ -6,6 +6,17 @@ import type { RoomSnapshot } from './types'
 type Connection = 'loading' | 'current' | 'offline' | 'unavailable'
 const inaccessibleCodes = new Set(['FORBIDDEN', 'NOT_FOUND', 'EXPIRED', 'CONFIG', 'INVALID'])
 const pollInterval = 3000
+const waitingPollCeiling = 6000
+
+export function roomPollDelay(
+  status: RoomSnapshot['status'] | undefined,
+  unchangedPolls: number,
+  failures: number,
+) {
+  if (failures > 0) return Math.min(30000, pollInterval * 2 ** failures)
+  if (status !== 'waiting') return pollInterval
+  return Math.min(waitingPollCeiling, pollInterval * 2 ** Math.min(Math.max(unchangedPolls, 0), 1))
+}
 
 export function acceptRoomSnapshot(
   roomId: string,
@@ -25,11 +36,13 @@ export function useRoom(roomId: Ref<string>) {
   let shown = false
   let generation = 0
   let failures = 0
+  let unchangedPolls = 0
   let pending: { generation: number; promise: Promise<void> } | undefined
 
   function apply(incoming: RoomSnapshot) {
     if (incoming.roomId !== roomId.value) return
     snapshot.value = acceptRoomSnapshot(roomId.value, snapshot.value, incoming)
+    unchangedPolls = 0
     connection.value = 'current'
     errorMessage.value = ''
   }
@@ -43,6 +56,7 @@ export function useRoom(roomId: Ref<string>) {
       failures = 0
       if (reply.snapshot) apply(reply.snapshot)
       else {
+        unchangedPolls++
         connection.value = 'current'
         errorMessage.value = ''
       }
@@ -59,7 +73,7 @@ export function useRoom(roomId: Ref<string>) {
     } finally {
       if (pending?.generation === requestGeneration) pending = undefined
       if (isCurrent() && connection.value !== 'unavailable' && snapshot.value?.status !== 'finished') {
-        const delay = Math.min(30000, pollInterval * 2 ** failures)
+        const delay = roomPollDelay(snapshot.value?.status, unchangedPolls, failures)
         timer = setTimeout(() => { void refresh() }, delay)
       }
     }
@@ -83,6 +97,7 @@ export function useRoom(roomId: Ref<string>) {
   onShow(() => {
     shown = true
     failures = 0
+    unchangedPolls = 0
     void refresh()
   })
   onHide(pause)
