@@ -6,6 +6,7 @@ import {
   roundChanges, roundLabels, scoreSummary, toggleRoundFan,
   type RoundRecord,
 } from '../../core/matches'
+import { validateFanSelection } from '../../core/fan-validation'
 import ScoreboardNav from './ScoreboardNav.vue'
 import { hideKeyboard } from '../../adapters/feedback'
 import { useLanguage } from '../../adapters/language'
@@ -62,6 +63,12 @@ const prepared = computed(() => {
     return { round: null, message: error instanceof Error ? error.message : '请检查录分表单' }
   }
 })
+const fanValidation = computed(() => validateFanSelection(
+  draft.value?.fields.fanIds ?? [], draft.value?.fields.fan ?? 0,
+))
+const fanValidationNotice = computed(() => fanValidation.value.errors[0]?.message ?? fanValidation.value.warnings[0]?.message ?? '')
+const canApplyFanSuggestion = computed(() => Boolean(draft.value)
+  && Number(draft.value?.fields.fan) < fanValidation.value.suggestedFan)
 const preview = computed(() => {
   const round = draft.value?.pending?.draft ?? prepared.value.round
   return round ? roundChanges(round) : null
@@ -233,6 +240,11 @@ function pickFan(id: number) {
   setFields({ fan: next.fan, fanIds: next.fanIds })
 }
 
+function applyFanSuggestion() {
+  if (!draft.value || !canEditFields.value) return
+  setFields({ fan: fanValidation.value.suggestedFan })
+}
+
 function discardDraft() {
   if (draft.value?.pending || submitting.value) return
   if (setDraft(null)) {
@@ -401,6 +413,12 @@ function toRooms() {
         <view v-if="draft.outcome === 'draw'" class="draw-hint">{{ tr('荒庄本盘不产生和牌分，仍可记录四家的调整分。', 'No winning points for a draw. You can still enter adjustments.') }}</view>
 
         <view class="fan-heading"><text>{{ tr('标记番种', 'Fan patterns') }}</text><text>{{ tr(`已选 ${draft.fields.fanIds.length} 项`, `${draft.fields.fanIds.length} selected`) }}</text></view>
+        <view v-if="fanValidationNotice" class="fan-validation" aria-live="polite">
+          <text class="room-notice">{{ fanValidationNotice }}</text>
+          <button v-if="canApplyFanSuggestion" class="ghost-button fan-suggestion" @tap="applyFanSuggestion">
+            {{ tr(`采用建议 ${fanValidation.suggestedFan} 番`, `Use ${fanValidation.suggestedFan} fan`) }}
+          </button>
+        </view>
         <scroll-view class="fan-table" scroll-y>
           <view v-for="group in FAN_GROUPS" :key="group.fan" class="fan-group">
             <text class="fan-group-label">{{ group.fan }}{{ tr('番', ' fan') }}</text>
@@ -606,4 +624,7 @@ function toRooms() {
 .room-empty-state { display: grid; gap: 12px; margin: 32px auto; max-width: 320px; text-align: center; }
 .room-notice { display: block; margin-top: 6px; color: #81561e; font-size: 12px; }
 .room-round-preview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); text-align: center; gap: 4px; margin: 10px 0; font-weight: 700; }
+.fan-validation { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.fan-validation .room-notice { flex: 1 1 100%; margin: 0; }
+.fan-suggestion { min-height: 32px; margin: 0; padding: 5px 9px; font-size: 12px; }
 </style>

@@ -14,7 +14,7 @@ const {
   emptyRound, fanName, formatTimestamp, newMatchRecord, rankedPlayers, recordRound, resetMatchScores,
   roundChanges, scoreSummary, startMatchRecord, undoLastRound,
 } = await vite.ssrLoadModule('/src/core/matches.ts')
-const { deleteMatch, emptyMatch, loadMatchCount, loadMatches, saveMatches, updateMatch } =
+const { MATCH_STORAGE_KEY, deleteMatch, emptyMatch, loadMatchCount, loadMatches, saveMatches, updateMatch } =
   await vite.ssrLoadModule('/src/adapters/storage.ts')
 
 test('首次跳转异常、失败或丢失回调后，首页仍可继续导航', async (t) => {
@@ -480,6 +480,84 @@ test('旧存档可继续计分，重复保存更新原对局，保留其他对�
   assert.deepEqual(restored[0], other)
   assert.deepEqual(restored[1], next)
   assert.deepEqual(restored, JSON.parse(JSON.stringify(restored)))
+})
+
+test('旧数组在首次写入时迁移为索引和独立对局键，保留原顺序', (t) => {
+  const oldA = newMatchRecord('old-a', 1000)
+  const oldB = newMatchRecord('old-b', 2000)
+  const cache = new Map([[MATCH_STORAGE_KEY, [oldA, oldB]]])
+  const writes = []
+  globalThis.uni = {
+    getStorageSync: (key) => cache.get(key),
+    setStorageSync: (key, value) => { writes.push(key); cache.set(key, structuredClone(value)) },
+    removeStorageSync: (key) => cache.delete(key),
+    getStorageInfoSync: () => ({ keys: [...cache.keys()] }),
+  }
+  t.after(() => { delete globalThis.uni })
+
+  assert.deepEqual(loadMatches().map((match) => match.id), ['old-a', 'old-b'])
+  assert.ok(cache.has(MATCH_STORAGE_KEY), '只读旧存档不应提前删除原数组')
+
+  const next = newMatchRecord('new', 3000)
+  updateMatch(next)
+  const indexKey = `${MATCH_STORAGE_KEY}-index-v2`
+  assert.deepEqual(cache.get(indexKey), ['new', 'old-a', 'old-b'])
+  assert.equal(cache.has(MATCH_STORAGE_KEY), false)
+  assert.deepEqual(loadMatches().map((match) => match.id), ['new', 'old-a', 'old-b'])
+  assert.ok(cache.has(`${MATCH_STORAGE_KEY}-record-v2:new`))
+  assert.ok(cache.has(`${MATCH_STORAGE_KEY}-record-v2:old-a`))
+  assert.ok(cache.has(`${MATCH_STORAGE_KEY}-record-v2:old-b`))
+  assert.ok(writes.includes(indexKey))
+})
+
+test('独立存储改单局只写目标键，删除只更新索引并移除目标键', (t) => {
+  const first = newMatchRecord('first', 1000)
+  const second = newMatchRecord('second', 2000)
+  const indexKey = `${MATCH_STORAGE_KEY}-index-v2`
+  const firstKey = `${MATCH_STORAGE_KEY}-record-v2:first`
+  const secondKey = `${MATCH_STORAGE_KEY}-record-v2:second`
+  const cache = new Map([
+    [indexKey, ['first', 'second']], [firstKey, first], [secondKey, second],
+  ])
+  const writes = []
+  globalThis.uni = {
+    getStorageSync: (key) => cache.get(key),
+    setStorageSync: (key, value) => { writes.push(key); cache.set(key, structuredClone(value)) },
+    removeStorageSync: (key) => { writes.push(`remove:${key}`); cache.delete(key) },
+    getStorageInfoSync: () => ({ keys: [...cache.keys()] }),
+  }
+  t.after(() => { delete globalThis.uni })
+
+  updateMatch({ ...first, name: '改名' })
+  assert.deepEqual(writes, [firstKey, indexKey])
+  writes.length = 0
+  deleteMatch('second')
+  assert.deepEqual(writes, [indexKey, `remove:${secondKey}`])
+  assert.deepEqual(loadMatches().map((match) => match.id), ['first'])
+})
+
+test('独立存储迁移失败保留旧数组，修复后可以安全重试', (t) => {
+  const legacy = newMatchRecord('legacy-safe', 1000)
+  const cache = new Map([[MATCH_STORAGE_KEY, [legacy]]])
+  let failIndex = true
+  globalThis.uni = {
+    getStorageSync: (key) => cache.get(key),
+    setStorageSync: (key, value) => {
+      if (failIndex && key === `${MATCH_STORAGE_KEY}-index-v2`) throw new Error('storage full')
+      cache.set(key, structuredClone(value))
+    },
+    removeStorageSync: (key) => cache.delete(key),
+    getStorageInfoSync: () => ({ keys: [...cache.keys()] }),
+  }
+  t.after(() => { delete globalThis.uni })
+
+  assert.throws(() => updateMatch(newMatchRecord('new-safe', 2000)), /storage full/)
+  assert.ok(cache.has(MATCH_STORAGE_KEY))
+  assert.deepEqual(loadMatches().map((match) => match.id), ['legacy-safe'])
+  failIndex = false
+  updateMatch(newMatchRecord('new-safe', 2000))
+  assert.equal(cache.has(MATCH_STORAGE_KEY), false)
+  assert.deepEqual(loadMatches().map((match) => match.id), ['new-safe', 'legacy-safe'])
 })
 
 test('首页计数与历史页兼容相同的旧存档，无需解析盘分', (t) => {

@@ -1,6 +1,7 @@
 const { createHash, randomBytes } = require('node:crypto')
 const { avatarDataUrl } = require('./room-avatar.cjs')
 const { isRoomCodeVersion, isScene, makeScene, roomCodeDataUrl } = require('./room-code.cjs')
+const { validateFanSelection } = require('./scoring/fan-validation.js')
 
 const ROOM_LIFETIME = 7 * 24 * 60 * 60 * 1000
 const INVITE_LIFETIME = 30 * 60 * 1000
@@ -101,6 +102,8 @@ function checkedDraft(value, rules, validFanIds) {
   } else {
     requireRoomCondition(validSeat(winner) && validSeat(discarder), 'INVALID', '请选择和牌者和点炮者')
     requireRoomCondition(validScore(fan) && fan >= rules.MIN_FAN, 'INVALID', '请输入有效番数')
+    const validation = validateFanSelection(fanIds, fan)
+    requireRoomCondition(validation.errors.length === 0, 'INVALID', validation.errors[0]?.message ?? '番种组合无效')
   }
   return { adjustments: [...adjustments], fan, winner, discarder, draw, fanIds: [...fanIds] }
 }

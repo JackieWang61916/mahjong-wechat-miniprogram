@@ -5,8 +5,19 @@ import { tr } from './language'
 export const MATCH_STORAGE_KEY = 'mcr-scoreboard-matches'
 const TEST_MATCH_STORAGE_KEY = 'mcr-scoreboard-matches-test'
 const NAV_COLLAPSED_KEY = 'mcr-bottom-nav-collapsed'
+const MATCH_INDEX_SUFFIX = '-index-v2'
+const MATCH_RECORD_SUFFIX = '-record-v2:'
+
 type StoredMatch = { id?: unknown }
+type MatchStorageLayout = { indexKey: string; recordKey: (id: string) => string }
 let simulatorMatches: StoredMatch[] = []
+
+function matchStorageLayout(key: string): MatchStorageLayout {
+  return {
+    indexKey: `${key}${MATCH_INDEX_SUFFIX}`,
+    recordKey: (id) => `${key}${MATCH_RECORD_SUFFIX}${encodeURIComponent(id)}`,
+  }
+}
 
 function matchStorageKey(): string | undefined {
   // #ifdef MP-WEIXIN
@@ -25,7 +36,6 @@ export function isWechatSimulator(): boolean {
   try {
     return uni.getDeviceInfo?.()?.platform === 'devtools'
   } catch {
-    // In older WeChat runtimes uni-app can expose a proxy for an absent API.
     try {
       return uni.getSystemInfoSync?.()?.platform === 'devtools'
     } catch {
@@ -41,24 +51,130 @@ export function emptyMatch(now = Date.now()): MatchRecord {
   return newMatchRecord(id, now)
 }
 
-function storedMatches(key: string | undefined): unknown[] {
-  if (key === undefined) return simulatorMatches
+function readStorageValue(key: string): unknown {
   let saved: unknown
   try {
     saved = uni.getStorageSync(key)
   } catch {
-    // Retry once, just as for an unexpected empty read.
     saved = undefined
   }
   if (saved == null || saved === '') saved = uni.getStorageSync(key)
+  return saved
+}
+
+function storedMatches(key: string | undefined): unknown[] {
+  if (key === undefined) return simulatorMatches
+  const saved = readStorageValue(key)
   if (Array.isArray(saved)) return saved
   if ((saved == null || saved === '') && !uni.getStorageInfoSync?.()?.keys?.includes(key)) return []
   throw new Error('Invalid match storage')
 }
 
+function independentStorageAvailable(key: string | undefined): key is string {
+  // Older runtimes and the simulator fall back to the legacy array format.
+  if (key === undefined || typeof uni.getStorageInfoSync !== 'function') return false
+  const { indexKey } = matchStorageLayout(key)
+  if (hasStorageKey(key) || hasStorageKey(indexKey)) return true
+  // A legacy array returned without a matching storage-info key belongs to a
+  // compatibility bridge. Keep using that array instead of migrating blindly.
+  const legacy = readStorageValue(key)
+  return legacy == null || legacy === ''
+}
+
+function hasStorageKey(key: string): boolean {
+  try {
+    return uni.getStorageInfoSync?.()?.keys?.includes(key) === true
+  } catch {
+    return false
+  }
+}
+
+function readIndependentIndex(key: string | undefined): string[] | undefined {
+  if (!independentStorageAvailable(key)) return
+  const { indexKey } = matchStorageLayout(key)
+  const saved = readStorageValue(indexKey)
+  if (saved == null || saved === '') return
+  if (Array.isArray(saved) && saved.every((id) => typeof id === 'string' && id.length > 0)) {
+    if (new Set(saved).size !== saved.length) throw new Error('Invalid match index')
+    return [...saved]
+  }
+  // Some test doubles return the legacy value for every key. Treat that as an
+  // absent index when the index key itself is not registered.
+  if (!hasStorageKey(indexKey)) return
+  throw new Error('Invalid match index')
+}
+
+function readIndependentRecords(key: string, ids: string[]): StoredMatch[] {
+  const { recordKey } = matchStorageLayout(key)
+  return ids.map((id) => {
+    const value = readStorageValue(recordKey(id))
+    if (!isStoredMatch(value)) throw new Error('Missing match record')
+    return value
+  })
+}
+
 // Same top-level acceptance rule as readMatchRecord, without reading any rounds.
 function isStoredMatch(value: unknown): value is StoredMatch {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// The native storage bridge may reorder object keys when decoding JSON.
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length && a.every((item, i) => sameValue(item, b[i]))
+  }
+  if (!isStoredMatch(a) || !isStoredMatch(b)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((key) =>
+    Object.prototype.hasOwnProperty.call(b, key) && sameValue(Reflect.get(a, key), Reflect.get(b, key)))
+}
+
+function writeIndependentRecord(key: string, record: StoredMatch): void {
+  if (typeof record.id !== 'string' || !record.id) throw new Error('Missing match ID')
+  const recordKey = matchStorageLayout(key).recordKey(record.id)
+  uni.setStorageSync(recordKey, record)
+  if (!sameValue(readStorageValue(recordKey), record)) throw new Error('Match write was not confirmed')
+}
+
+function writeIndependentIndex(key: string, ids: string[]): void {
+  const { indexKey } = matchStorageLayout(key)
+  uni.setStorageSync(indexKey, ids)
+  const saved = readStorageValue(indexKey)
+  if (!Array.isArray(saved) || saved.length !== ids.length || saved.some((id, index) => id !== ids[index])) {
+    throw new Error('Match index write was not confirmed')
+  }
+}
+
+function removeIndependentRecord(key: string, id: string): void {
+  if (typeof uni.removeStorageSync === 'function') uni.removeStorageSync(matchStorageLayout(key).recordKey(id))
+}
+
+function legacyMatchesForEdit(key: string | undefined): StoredMatch[] {
+  const matches: StoredMatch[] = []
+  storedMatches(key).forEach((value, index) => {
+    if (!isStoredMatch(value)) return
+    // Pin fallback IDs before filtering or inserting changes the original positions.
+    matches.push(typeof value.id === 'string' && value.id ? value : { ...value, id: `legacy-${index}` })
+  })
+  return matches
+}
+
+function migrateLegacy(key: string, records: StoredMatch[]): StoredMatch[] {
+  const ids = records.map((record) => String(record.id))
+  records.forEach((record) => writeIndependentRecord(key, record))
+  // The index is the commit point. The legacy array stays in place if any
+  // record or index write fails, so the next attempt can safely retry.
+  writeIndependentIndex(key, ids)
+  if (typeof uni.removeStorageSync === 'function') uni.removeStorageSync(key)
+  return records
+}
+
+function matchesForEdit(key: string | undefined): StoredMatch[] {
+  if (!independentStorageAvailable(key)) return legacyMatchesForEdit(key)
+  const ids = readIndependentIndex(key)
+  if (ids) return readIndependentRecords(key, ids)
+  return migrateLegacy(key, legacyMatchesForEdit(key))
 }
 
 function reportReadError() {
@@ -67,8 +183,11 @@ function reportReadError() {
 
 export function loadMatchCount(): number {
   try {
+    const key = matchStorageKey()
+    const ids = readIndependentIndex(key)
+    if (ids) return ids.length
     let count = 0
-    for (const value of storedMatches(matchStorageKey())) {
+    for (const value of storedMatches(key)) {
       if (isStoredMatch(value)) count++
     }
     return count
@@ -81,7 +200,10 @@ export function loadMatchCount(): number {
 export function loadMatches(options?: { strict: boolean }): MatchRecord[] {
   const matches: MatchRecord[] = []
   try {
-    storedMatches(matchStorageKey()).forEach((value, index) => {
+    const key = matchStorageKey()
+    const ids = readIndependentIndex(key)
+    const values = ids ? readIndependentRecords(key as string, ids) : storedMatches(key)
+    values.forEach((value, index) => {
       const record = readMatchRecord(value, `legacy-${index}`)
       if (record) matches.push(record)
     })
@@ -99,32 +221,28 @@ export function loadMatches(options?: { strict: boolean }): MatchRecord[] {
   return matches
 }
 
-function matchesForEdit(key: string | undefined): StoredMatch[] {
-  const matches: StoredMatch[] = []
-  storedMatches(key).forEach((value, index) => {
-    if (!isStoredMatch(value)) return
-    // Pin fallback IDs before filtering or inserting changes the original positions.
-    matches.push(typeof value.id === 'string' && value.id ? value : { ...value, id: `legacy-${index}` })
-  })
-  return matches
-}
-
-// The native storage bridge may reorder object keys when decoding JSON.
-function sameValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (Array.isArray(a)) {
-    return Array.isArray(b) && a.length === b.length && a.every((item, i) => sameValue(item, b[i]))
-  }
-  if (!isStoredMatch(a) || !isStoredMatch(b)) return false
-  const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length && keys.every((key) =>
-    Object.prototype.hasOwnProperty.call(b, key) && sameValue(Reflect.get(a, key), Reflect.get(b, key)))
-}
-
 function writeMatches(key: string | undefined, records: StoredMatch[], changedIndex?: number): void {
   if (key === undefined) {
     // Simulator matches last only until the current app runtime is restarted.
     simulatorMatches = records
+    return
+  }
+  if (independentStorageAvailable(key)) {
+    const previous = matchesForEdit(key)
+    const previousIds = previous.map((record) => String(record.id))
+    const ids = records.map((record) => {
+      if (typeof record.id !== 'string' || !record.id) throw new Error('Missing match ID')
+      return record.id
+    })
+    const removedIds = previousIds.filter((id) => !ids.includes(id))
+    const changedRecord = changedIndex !== undefined ? records[changedIndex] : undefined
+    const addedIds = ids.filter((id) => !previousIds.includes(id))
+    const recordsToWrite = changedRecord && (addedIds.length > 0 || removedIds.length === 0)
+      ? [changedRecord]
+      : changedIndex === undefined && removedIds.length > 0 && addedIds.length === 0 ? [] : records
+    recordsToWrite.forEach((record) => writeIndependentRecord(key, record))
+    writeIndependentIndex(key, ids)
+    removedIds.forEach((id) => removeIndependentRecord(key, id))
     return
   }
   uni.setStorageSync(key, records)

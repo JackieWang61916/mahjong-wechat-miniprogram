@@ -375,6 +375,18 @@ test('房主开局锁定席位并使用现有规则录分及修正', async () =>
   assert.equal(started.match.id, initial.match.id)
 })
 
+test('云函数拒绝互斥番种组合，避免客户端校验被绕过', async () => {
+  const { reject, playing } = fixture()
+  const initial = await playing()
+  await reject('host-secret', 'record', {
+    roomId: initial.roomId,
+    index: 0,
+    draft: { ...rules.emptyRound(), fan: 152, winner: 1, discarder: 3, fanIds: [1, 9] },
+    expectedVersion: initial.version,
+    operationId: 'invalid-fans',
+  }, 'INVALID')
+})
+
 test('两个房主端争改同版本时仅一项写入成功', async () => {
   const { raw, playing } = fixture()
   const room = await playing()

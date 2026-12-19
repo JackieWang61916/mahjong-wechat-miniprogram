@@ -1,4 +1,5 @@
 import { MIN_FAN, playerIndexes, type RoundRecord } from '../core/matches'
+import { validateFanSelection } from '../core/fan-validation'
 
 export type RoundOutcome = 'discard' | 'self' | 'draw'
 
@@ -29,6 +30,8 @@ export function prepareRoomRound(outcome: RoundOutcome, fields: RoomRoundFields)
   if (!Number.isSafeInteger(fan) || fan < MIN_FAN || fan > MAX_ROOM_SCORE) {
     throw new Error(`番数必须为 ${MIN_FAN} 到 100 万之间的整数`)
   }
+  const validation = validateFanSelection(fields.fanIds, fan)
+  if (validation.errors.length) throw new Error(validation.errors[0].message)
   return { adjustments, fan, winner: fields.winner, discarder, draw: false, fanIds: [...fields.fanIds] }
 }
 
