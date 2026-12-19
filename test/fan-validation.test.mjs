@@ -9,7 +9,7 @@ const vite = await createServer({
   appType: 'custom',
 })
 after(() => vite.close())
-const { FAN_NOT_COUNTED_BY, FAN_SHORTCUTS, validateFanSelection } = await vite.ssrLoadModule('/src/core/fan-validation.ts')
+const { FAN_NOT_COUNTED_BY, FAN_SHORTCUTS, fanSelectionConflict, validateFanSelection } = await vite.ssrLoadModule('/src/core/fan-validation.ts')
 const { FAN_OPTIONS } = await vite.ssrLoadModule('/src/core/fans.ts')
 
 test('番种组合自动去重并计算最低建议番数', () => {
@@ -62,6 +62,32 @@ test('补充细则新增14个番种和杠类、暗刻类计数上限', () => {
   assert.deepEqual(sequence.effectiveIds, [14])
   const green = validateFanSelection([3, 50], 88)
   assert.deepEqual(green.effectiveIds, [3])
+})
+
+test('所有不计番和计数上限关系共用一个互斥提示判定', () => {
+  assert.equal(fanSelectionConflict([1], 38), true)
+  assert.equal(fanSelectionConflict([5], 17), true)
+  assert.equal(fanSelectionConflict([14], 69), true)
+  assert.equal(fanSelectionConflict([59], 69), false)
+  assert.equal(fanSelectionConflict([1, 38], 38), false)
+})
+
+test('互斥提示只使用一个通用确认框并防止并发弹窗', async (t) => {
+  const { confirmFanSelection } = await vite.ssrLoadModule('/src/adapters/feedback.ts')
+  const calls = []
+  globalThis.uni = {
+    showModal(options) {
+      calls.push(options)
+      options.success({ confirm: false })
+      options.complete()
+    },
+  }
+  t.after(() => { delete globalThis.uni })
+  assert.equal(await confirmFanSelection(), false)
+  assert.equal(await confirmFanSelection(), false)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].title, '番种提示')
+  assert.match(calls[0].content, /重复计分关系/)
 })
 
 test('68 个应用番种与官方不计番映射逐项覆盖', () => {
