@@ -49,12 +49,20 @@ function displayed<T>(items: T[]) {
   return items.slice(0, displayLimit.value)
 }
 
+function blocks<T>(items: T[], size: number): T[][] {
+  const result: T[][] = []
+  for (let index = 0; index < items.length; index += size) result.push(items.slice(index, index + size))
+  return result
+}
+
 const personalCards = computed(() => displayed(personal.value).map((backup) => ({
   id: backup.match.id, backup, ...card(backup.match), time: dateLabel(backup.backedUpAt),
 })))
 const archiveCards = computed(() => displayed(archives.value).map((room) => ({
   roomId: room.roomId, path: roomPagePath(room), ...card(room.match), time: dateLabel(room.match.endTime),
 })))
+const personalBlocks = computed(() => blocks(personalCards.value, displayBatch))
+const archiveBlocks = computed(() => blocks(archiveCards.value, displayBatch))
 
 onReachBottom(() => {
   const items = active.value === 'personal' ? personal.value : archives.value
@@ -629,14 +637,15 @@ async function restoreMatch(match: MatchRecord) {
         <text v-else-if="!personal.length" class="room-meta room-empty">
           {{ filtering ? '未找到符合条件的对局。' : '还没有个人云备份。' }}
         </text>
-        <view v-for="(row, index) in personalCards" :key="row.id" class="history-card"
+        <template v-for="(block, blockIndex) in personalBlocks" :key="blockIndex">
+        <view v-for="(row, rowIndex) in block" :key="row.id" class="history-card"
           :mark:id="row.id" :mark:version="row.backup.version" :mark:time="row.backup.backedUpAt">
           <text class="history-name">{{ row.title }}</text>
           <text class="room-meta">{{ row.players }} · {{ row.rounds }} 盘</text>
           <text v-if="!!row.date" class="room-meta">对局日期 {{ row.date }}</text>
           <text class="room-meta">备份于 {{ row.time }}</text>
           <button v-if="selectingBackups" class="room-button compact" :class="{ primary: selectedIds.includes(row.id) }"
-            :aria-pressed="selectedIds.includes(row.id)" :disabled="saving" data-action="select" :data-index="index">
+            :aria-pressed="selectedIds.includes(row.id)" :disabled="saving" data-action="select" :data-index="blockIndex * displayBatch + rowIndex">
             {{ selectedIds.includes(row.id) ? '已选' : '选择' }}
           </button>
           <view v-else-if="renamingId === row.id" class="history-rename">
@@ -644,17 +653,17 @@ async function restoreMatch(match: MatchRecord) {
               confirm-type="done" :data-id="row.id" :data-revision="listRevision" @input="editRename" @confirm="editRename" />
             <text v-if="renameError" class="room-error" aria-live="polite">{{ renameError }}</text>
             <view class="history-actions">
-              <button class="room-button compact primary" :disabled="saving" data-action="save" :data-index="index">保存名称</button>
-              <button class="room-button compact" :disabled="saving" data-action="cancel" :data-index="index">取消</button>
+              <button class="room-button compact primary" :disabled="saving" data-action="save" :data-index="blockIndex * displayBatch + rowIndex">保存名称</button>
+              <button class="room-button compact" :disabled="saving" data-action="cancel" :data-index="blockIndex * displayBatch + rowIndex">取消</button>
             </view>
           </view>
           <view v-else class="history-actions">
-            <button class="room-button compact" :disabled="saving" data-action="detail" :data-index="index">
+            <button class="room-button compact" :disabled="saving" data-action="detail" :data-index="blockIndex * displayBatch + rowIndex">
               {{ expanded === row.id ? '收起' : '查看' }}
             </button>
-            <button class="room-button compact" :disabled="saving" data-action="restore" :data-index="index">恢复到本机</button>
-            <button class="room-button compact" :disabled="saving" data-action="rename" :data-index="index">重命名</button>
-            <button class="room-button compact danger" :disabled="saving" data-action="delete" :data-index="index">删除</button>
+            <button class="room-button compact" :disabled="saving" data-action="restore" :data-index="blockIndex * displayBatch + rowIndex">恢复到本机</button>
+            <button class="room-button compact" :disabled="saving" data-action="rename" :data-index="blockIndex * displayBatch + rowIndex">重命名</button>
+            <button class="room-button compact danger" :disabled="saving" data-action="delete" :data-index="blockIndex * displayBatch + rowIndex">删除</button>
           </view>
           <view v-if="detail && (detail.match.id === row.id || undefined)" class="history-scores">
             <view class="history-score-row history-score-head">
@@ -671,6 +680,7 @@ async function restoreMatch(match: MatchRecord) {
             </view>
           </view>
         </view>
+        </template>
         <button v-if="!!personalCursor && personal.length <= displayLimit" class="room-button compact full" :loading="loading"
           :disabled="saving || loading" @tap="loadHistory(true)">加载更多</button>
       </view>
@@ -688,7 +698,8 @@ async function restoreMatch(match: MatchRecord) {
       <text v-else-if="!archives.length" class="room-meta room-empty">
         {{ filtering ? '未找到符合条件的对局。' : '还没有已保存的房间对局。' }}
       </text>
-      <view v-for="room in archiveCards" :key="room.roomId" class="history-card">
+      <template v-for="(block, blockIndex) in archiveBlocks" :key="blockIndex">
+      <view v-for="room in block" :key="room.roomId" class="history-card">
         <navigator class="archive-link" :url="room.path">
           <text class="history-name">{{ room.title }}</text>
           <text class="room-meta">{{ room.players }} · {{ room.rounds }} 盘</text>
@@ -697,6 +708,7 @@ async function restoreMatch(match: MatchRecord) {
         </navigator>
         <button class="room-button compact danger" :disabled="saving" data-action="hide" :data-id="room.roomId">移出我的归档</button>
       </view>
+      </template>
       <button v-if="!!archiveCursor && archives.length <= displayLimit" class="room-button compact full" :loading="loading"
         :disabled="saving || loading" @tap="loadHistory(true)">加载更多</button>
     </view>
