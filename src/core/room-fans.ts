@@ -1,4 +1,5 @@
 import { FAN_OPTIONS } from './fans'
+import type { RoundRecord } from './matches'
 
 export const ROOM_FAN_OPTIONS = [
   ...FAN_OPTIONS,
@@ -11,3 +12,18 @@ export const ROOM_FAN_OPTIONS = [
 export const ROOM_FAN_GROUPS = Array.from(new Set(ROOM_FAN_OPTIONS.map(({ fan }) => fan)))
   .sort((left, right) => left - right)
   .map((fan) => ({ fan, items: ROOM_FAN_OPTIONS.filter((option) => option.fan === fan) }))
+
+export function toggleRoomFan(record: RoundRecord, id: number, minimumFan = 8): RoundRecord {
+  if (record.draw || !ROOM_FAN_OPTIONS.some((option) => option.id === id)) return record
+  const fanIds = record.fanIds.includes(id)
+    ? record.fanIds.filter((value) => value !== id)
+    : [...record.fanIds, id]
+  const sum = ROOM_FAN_OPTIONS.reduce((total, option) => total + (fanIds.includes(option.id) ? option.fan : 0), 0)
+  return { ...record, fanIds, fan: Math.max(minimumFan, sum) }
+}
+
+export function roomFanName(record: RoundRecord): string {
+  if (record.draw || record.fan <= 0) return '荒庄'
+  const names = record.fanIds.map((id) => ROOM_FAN_OPTIONS.find((option) => option.id === id)?.name)
+  return names.filter(Boolean).join('/') || '未标记番种'
+}

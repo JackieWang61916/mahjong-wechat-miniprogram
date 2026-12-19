@@ -2,12 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShareAppMessage, onUnload } from '@dcloudio/uni-app'
 import {
-  MIN_FAN, ROUND_COUNT, WINDS, chaseTable, emptyRound, fanName, formatTimestamp, playerIndexes,
-  roundChanges, roundLabels, scoreSummary, toggleRoundFan,
+  MIN_FAN, ROUND_COUNT, WINDS, chaseTable, emptyRound, formatTimestamp, playerIndexes,
+  roundChanges, roundLabels, scoreSummary,
   type RoundRecord,
 } from '../../core/matches'
 import { validateFanSelection } from '../../core/fan-validation'
-import { ROOM_FAN_GROUPS } from '../../core/room-fans'
+import { ROOM_FAN_GROUPS, roomFanName, toggleRoomFan } from '../../core/room-fans'
 import ScoreboardNav from './ScoreboardNav.vue'
 import { hideKeyboard } from '../../adapters/feedback'
 import { useLanguage } from '../../adapters/language'
@@ -47,7 +47,7 @@ const endTimeLabel = computed(() => match.value?.endTime ? formatTimestamp(match
 const rankLabels = computed(() => scores.value.rankings.map((rank) =>
   tr(rank, String(['一', '二', '三', '四'].indexOf(rank) + 1))))
 const remarkLines = computed(() => (match.value?.records ?? []).map((record) =>
-  fanName(record).split('/').map((label) => fanLabel(label, language.value))))
+  roomFanName(record).split('/').map((label) => fanLabel(label, language.value))))
 const chaseRows = computed(() => chaseTable((match.value?.names ?? []).map((name, index) => name || windLabels.value[index]), scores.value.totals))
 
 const canEdit = computed(() => snapshot.value?.owner && snapshot.value.status === 'playing'
@@ -235,7 +235,7 @@ function inputValue(event: Event): string {
 function pickFan(id: number) {
   if (!draft.value) return
   const { fields } = draft.value
-  const next = toggleRoundFan({
+  const next = toggleRoomFan({
     ...emptyRound(), fan: Number(fields.fan), fanIds: fields.fanIds,
   }, id)
   setFields({ fan: next.fan, fanIds: next.fanIds })
@@ -452,7 +452,7 @@ function toRooms() {
 
     <view v-if="detail !== null && activeDetail && true" class="modal-mask">
       <view class="modal-card small-modal">
-        <view class="modal-title">{{ displayRounds[detail] }} · {{ activeDetail.draw ? tr('荒庄', 'Draw') : fanName(activeDetail) }}</view>
+        <view class="modal-title">{{ displayRounds[detail] }} · {{ activeDetail.draw ? tr('荒庄', 'Draw') : roomFanName(activeDetail) }}</view>
         <text v-if="!activeDetail.draw">{{ activeDetail.fan }}{{ tr('番', ' fan') }} · {{ match?.names[activeDetail.winner] }}</text>
         <view class="room-round-preview">
           <text v-for="(points, seat) in scores.roundScores[detail]" :key="seat">{{ windLabels[seat] }} {{ points > 0 ? '+' + points : points }}</text>
