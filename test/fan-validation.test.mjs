@@ -60,7 +60,7 @@ test('补充细则新增14个番种和杠类、暗刻类计数上限', () => {
   assert.equal(waits.effectiveIds.length, 1)
   const sequence = validateFanSelection([14, 69, 70, 71, 72], 48)
   assert.deepEqual(sequence.effectiveIds, [14])
-  const green = validateFanSelection([3, 50], 88)
+  const green = validateFanSelection([3, 49], 88)
   assert.deepEqual(green.effectiveIds, [3])
 })
 
@@ -94,7 +94,7 @@ test('68 个应用番种与官方不计番映射逐项覆盖', () => {
   assert.equal(FAN_OPTIONS.length, 82)
   assert.deepEqual(FAN_OPTIONS.map(({ id }) => id).sort((a, b) => a - b), Array.from({ length: 82 }, (_, index) => index + 1))
   const expected = {
-    1: [38, 48, 65, 66, 73], 2: [54, 67], 3: [50], 4: [22, 56, 59], 6: [22, 56, 59], 7: [51, 56, 59],
+    1: [38, 48, 65, 66, 73], 2: [54, 67], 3: [49], 4: [22, 56, 59], 6: [22, 56, 59], 7: [51, 56, 59],
     8: [48, 55, 63, 73], 9: [38, 73], 10: [54, 67], 11: [48, 55, 73], 12: [56],
     13: [19, 22, 60], 14: [24, 68, 69, 70, 71, 72], 15: [23, 48], 16: [69, 70, 71, 72],
     18: [48, 55, 73], 19: [56, 59], 20: [51, 56, 59], 21: [48, 61], 23: [24], 26: [61],

@@ -31,7 +31,7 @@ export const FAN_SHORTCUTS = [
 export const FAN_NOT_COUNTED_BY: Readonly<Record<number, readonly number[]>> = {
   1: [38, 48, 65, 66, 73], // 大四喜
   2: [54, 67], // 大三元
-  3: [50], // 绿一色按2025补充细则不计混一色
+  3: [49], // 绿一色按2025补充细则不计混一色
   4: [22, 56, 59], // 九莲宝灯
   6: [22, 56, 59], // 连七对
   7: [51, 56, 59], // 十三幺
