@@ -1,7 +1,7 @@
 import { onHide, onShow, onUnload } from '@dcloudio/uni-app'
 import { ref, shallowRef, type Ref } from 'vue'
 import { callRoom, getRoomMessage, RoomError } from './client'
-import type { RoomSnapshot } from './types'
+import type { RoomScoreDelta, RoomSnapshot } from './types'
 
 type Connection = 'loading' | 'current' | 'offline' | 'unavailable'
 const inaccessibleCodes = new Set(['FORBIDDEN', 'NOT_FOUND', 'EXPIRED', 'CONFIG', 'INVALID'])
@@ -26,6 +26,22 @@ export function acceptRoomSnapshot(
   if (incoming.roomId !== roomId) return current
   if (current?.roomId === roomId && current.version > incoming.version) return current
   return incoming
+}
+
+export function applyRoomScoreDelta(current: RoomSnapshot | null, delta: RoomScoreDelta): RoomSnapshot | null {
+  if (!current || current.roomId !== delta.roomId || current.version + 1 !== delta.version
+    || current.match?.id !== delta.matchId || current.status !== 'playing') return null
+  const records = [...current.match.records]
+  if (delta.index < 0 || delta.index > records.length) return null
+  records[delta.index] = delta.record
+  return {
+    ...current,
+    version: delta.version,
+    updatedAt: delta.updatedAt,
+    expiresAt: delta.expiresAt,
+    status: delta.status,
+    match: { ...current.match, records },
+  }
 }
 
 export function useRoom(roomId: Ref<string>) {
@@ -55,7 +71,20 @@ export function useRoom(roomId: Ref<string>) {
       if (!isCurrent()) return
       failures = 0
       if (reply.snapshot) apply(reply.snapshot)
-      else {
+      else if (reply.delta) {
+        const merged = applyRoomScoreDelta(snapshot.value, reply.delta)
+        if (merged) {
+          snapshot.value = merged
+          unchangedPolls = 0
+          connection.value = 'current'
+          errorMessage.value = ''
+        } else {
+          const full = await callRoom('get', { roomId: id })
+          if (!isCurrent()) return
+          if (full.snapshot) apply(full.snapshot)
+          else throw new RoomError('OFFLINE', '房间增量无法合并，请重试。')
+        }
+      } else {
         unchangedPolls++
         connection.value = 'current'
         errorMessage.value = ''

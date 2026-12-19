@@ -43,7 +43,19 @@ export type RoomListItem = Omit<RoomSnapshot, 'viewerKey' | 'match'> & {
 
 interface RoomView {
   snapshot: RoomSnapshot | null
+  delta?: RoomScoreDelta
   profile?: RoomProfile | null
+}
+
+export interface RoomScoreDelta {
+  roomId: string
+  version: number
+  updatedAt: number
+  expiresAt: number
+  status: 'playing'
+  matchId: string
+  index: number
+  record: RoundRecord
 }
 
 interface VersionedRoom {

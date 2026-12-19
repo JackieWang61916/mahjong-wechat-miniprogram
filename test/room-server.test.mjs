@@ -399,6 +399,10 @@ test('房主录分后四个成员同步看到同一不计番合计和版本', as
   })
   assert.deepEqual(recorded.match.records[0].fanIds, [1, 38, 48])
   assert.deepEqual(rules.scoreSummary(recorded.match.records).totals, [-8, 112, -8, -96])
+  const delta = await call('south-secret', 'get', { roomId: initial.roomId, knownVersion: initial.version })
+  assert.equal(delta.snapshot, null)
+  assert.deepEqual(delta.delta.record, recorded.match.records[0])
+  assert.equal(delta.delta.version, recorded.version)
 
   const views = await Promise.all(['host-secret', 'south-secret', 'west-secret', 'north-secret']
     .map((openId) => call(openId, 'get', { roomId: initial.roomId })))

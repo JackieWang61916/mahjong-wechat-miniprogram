@@ -6,7 +6,7 @@ const CLEANUP_BATCH_SIZE = 50
 
 const roomViewFields = {
   _id: false, appId: true, roomId: true, ownerOpenId: true, seats: true, match: true,
-  version: true, updatedAt: true, expiresAt: true, dissolvedAt: true, 'qrInvite.expiresAt': true,
+  version: true, updatedAt: true, expiresAt: true, dissolvedAt: true, lastChange: true, 'qrInvite.expiresAt': true,
 }
 
 async function readDocument(document) {

@@ -1,0 +1,51 @@
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+const wechatide = process.env.WECHATIDE_COMMAND
+  || (process.platform === 'win32' && existsSync('F:\\微信web开发者工具\\wechatide.cmd')
+    ? 'F:\\微信web开发者工具\\wechatide.cmd' : 'wechatide')
+const originalScoreboard = 'src/pages/scoreboard/index.vue'
+const frozenScoreboardSha256 = '6A79F24BB4B79D71424DB95A504811945BFE38E0A0092DC86C8FDA7A03BC9AE1'
+
+function run(label, command, args) {
+  process.stdout.write(`\n[release-gate] ${label}\n`)
+  execFileSync(command, args, { cwd: root, stdio: 'inherit', windowsHide: true, shell: process.platform === 'win32' })
+}
+
+function hash(file) {
+  return createHash('sha256').update(readFileSync(join(root, file))).digest('hex').toUpperCase()
+}
+
+const steps = [
+  ['typecheck', npm, ['run', 'typecheck']],
+  ['local storage tests', npm, ['run', 'test:matches']],
+  ['fan and room scoring tests', npm, ['run', 'test:fan']],
+  ['room and cloud tests', npm, ['run', 'test:rooms']],
+  ['wechat build', npm, ['run', 'build:mp-weixin']],
+  ['production cloud build', npm, ['run', 'build:room-cloud:prod']],
+  ['production cloud fingerprint', npm, ['run', 'verify:room-cloud:prod']],
+]
+
+for (const [label, command, args] of steps) run(label, command, args)
+
+const actualScoreboardSha256 = hash(originalScoreboard)
+if (actualScoreboardSha256 !== frozenScoreboardSha256) {
+  throw new Error(`原计分页边界校验失败，期望 ${frozenScoreboardSha256}，实际 ${actualScoreboardSha256}`)
+}
+console.log(`[release-gate] frozen scoreboard verified ${actualScoreboardSha256}`)
+
+const project = root
+run('simulator open project', wechatide, ['-c', 'Codex', 'open_project_window', '--project', project, '--window-mode', 'fullMode'])
+run('simulator refresh', wechatide, ['-c', 'Codex', 'simulator_refresh', '--project', project])
+const page = execFileSync(wechatide, [
+  '-c', 'Codex', 'simulator_open_page', '--project', project, '--page', 'pages/index/index',
+], { cwd: root, encoding: 'utf8', windowsHide: true, shell: process.platform === 'win32' })
+if (!page.includes('pages/index/index')) throw new Error('模拟器首页冒烟失败')
+console.log('[release-gate] simulator home smoke passed')
+
+console.log('\n[release-gate] all checks passed')

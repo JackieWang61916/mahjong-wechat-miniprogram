@@ -71,6 +71,20 @@ test('迟到的旧版本及其他房间的响应无法回写当前比分', async
   assert.equal(acceptRoomSnapshot('a', base, { ...base, version: 6 }).version, 6)
 })
 
+test('连续录分增量可以合并，版本缺口会交给完整快照回退', async () => {
+  const { applyRoomScoreDelta } = await vite.ssrLoadModule('/src/room/useRoom.ts')
+  const current = {
+    roomId: 'room', owner: false, viewerSeat: 1, viewerKey: 'viewer',
+    members: [{ seat: 0, name: '东' }, { seat: 1, name: '南' }], status: 'playing', version: 4,
+    match: { id: 'match', name: 'demo', createdAt: 1, startTime: 2, endTime: 0, names: ['东', '南', '西', '北'], records: [] },
+    expiresAt: 1000, updatedAt: 100,
+  }
+  const record = { adjustments: [0, 0, 0, 0], fan: 8, winner: 1, discarder: 3, draw: false, fanIds: [] }
+  const delta = { roomId: 'room', version: 5, updatedAt: 110, expiresAt: 2000, status: 'playing', matchId: 'match', index: 0, record }
+  assert.deepEqual(applyRoomScoreDelta(current, delta).match.records, [record])
+  assert.equal(applyRoomScoreDelta(current, { ...delta, version: 6 }), null)
+})
+
 test('等待房间的无变化轮询逐步退避，录分中的房间保持三秒同步', async () => {
   const { roomPollDelay } = await vite.ssrLoadModule('/src/room/useRoom.ts')
   assert.equal(roomPollDelay('waiting', 0, 0), 3000)

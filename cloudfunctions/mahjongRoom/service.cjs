@@ -327,6 +327,15 @@ function createRoomService(repository, rules, { now = Date.now, makeToken = () =
       requireRoomCondition(index <= room.match.records.length, 'INVALID', '请按盘序计分')
       room.match = rules.recordRound(room.match, index, draft, time)
     }
+    if (action === 'record' && room.match && !room.match.endTime) {
+      room.lastChange = {
+        type: 'record', roomId: room.roomId, fromVersion: room.version, version: room.version + 1,
+        updatedAt: time, expiresAt: time + ROOM_LIFETIME, status: 'playing', matchId: room.match.id,
+        index, record: room.match.records[index],
+      }
+    } else {
+      delete room.lastChange
+    }
     const archiveNeeded = Boolean(room.match.endTime && !room.archivedAt)
     if (archiveNeeded) room.archivedAt = room.match.endTime
     await saveRoom(tx, room, time)
@@ -387,7 +396,13 @@ function createRoomService(repository, rules, { now = Date.now, makeToken = () =
       checkChatInvite(room, event.inviteToken, time)
       return guestPreview(room, actor)
     }
-    return { snapshot: event.knownVersion === room.version ? null : snapshot(room, actor) }
+    if (event.knownVersion === room.version) return { snapshot: null }
+    const change = room.lastChange
+    if (event.knownVersion !== undefined && room.match && !room.match.endTime && change
+      && change.type === 'record' && change.fromVersion === event.knownVersion && change.version === room.version) {
+      return { snapshot: null, delta: change }
+    }
+    return { snapshot: snapshot(room, actor) }
   }
 
   async function hideArchive(roomId, actor) {
