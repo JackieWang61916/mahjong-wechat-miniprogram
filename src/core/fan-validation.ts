@@ -65,6 +65,14 @@ export const FAN_MAX_ONE_GROUPS: ReadonlyArray<{ code: string; ids: readonly num
   { code: 'wait', ids: [77, 78, 79], message: '边张、坎张、单调将最多同时计算一项。' },
 ]
 
+const PROMPT_CODES = new Set(['not-counted', 'group-cap', 'sequence-cap', 'no-fan-exclusive'])
+
+export function fanSelectionConflict(fanIds: number[], id: number): boolean {
+  if (fanIds.includes(id)) return false
+  const result = validateFanSelection([...fanIds, id])
+  return result.warnings.some(({ code }) => PROMPT_CODES.has(code))
+}
+
 const FOUR_SEQUENCE_PARENTS = [13, 14, 16, 29]
 const THREE_SEQUENCE_PARENTS = [23, 28, 30, 39, 41, 42]
 const GENERAL_SEQUENCE_FANS = [69, 70, 71, 72]

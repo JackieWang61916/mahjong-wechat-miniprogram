@@ -6,9 +6,9 @@ import {
   roundChanges, roundLabels, scoreSummary, toggleRoundFan,
   type RoundRecord,
 } from '../../core/matches'
-import { validateFanSelection } from '../../core/fan-validation'
+import { fanSelectionConflict, validateFanSelection } from '../../core/fan-validation'
 import ScoreboardNav from './ScoreboardNav.vue'
-import { hideKeyboard } from '../../adapters/feedback'
+import { confirmFanSelection, hideKeyboard } from '../../adapters/feedback'
 import { useLanguage } from '../../adapters/language'
 import { fanLabel } from '../../core/fan-labels'
 import { getAppShareMessage } from '../../adapters/navigation'
@@ -231,9 +231,10 @@ function inputValue(event: Event): string {
   return (event as CustomEvent<{ value: string }>).detail.value
 }
 
-function pickFan(id: number) {
+async function pickFan(id: number) {
   if (!draft.value) return
   const { fields } = draft.value
+  if (fanSelectionConflict(fields.fanIds, id) && !(await confirmFanSelection())) return
   const next = toggleRoundFan({
     ...emptyRound(), fan: Number(fields.fan), fanIds: fields.fanIds,
   }, id)

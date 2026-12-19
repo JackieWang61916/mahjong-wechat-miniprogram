@@ -7,11 +7,12 @@ import {
   newMatchRecord, playerIndexes, recordRound, resetMatchScores, roundLabels, scoreSummary, startMatchRecord, toggleRoundFan, validateNames,
   type MatchRecord, type RoundRecord,
 } from '../../core/matches'
-import { hideKeyboard, observeInputViewport, showMessage } from '../../adapters/feedback'
+import { confirmFanSelection, hideKeyboard, observeInputViewport, showMessage } from '../../adapters/feedback'
 import { getAppShareMessage, goHome, setPageTitle } from '../../adapters/navigation'
 import { loadMatches, updateMatch } from '../../adapters/storage'
 import { useLanguage } from '../../adapters/language'
 import { fanLabel } from '../../core/fan-labels'
+import { fanSelectionConflict } from '../../core/fan-validation'
 
 const { language, tr } = useLanguage()
 // #ifdef MP-WEIXIN
@@ -216,7 +217,8 @@ function changeDraw(event: { detail: { value: string[] } }) {
   draft.value.draw = event.detail.value.includes('draw')
 }
 
-function toggleFan(id: number) {
+async function toggleFan(id: number) {
+  if (fanSelectionConflict(draft.value.fanIds, id) && !(await confirmFanSelection())) return
   draft.value = toggleRoundFan(draft.value, id)
 }
 

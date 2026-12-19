@@ -2,6 +2,24 @@ export function showMessage(message: string): void {
   uni.showToast({ title: message, icon: 'none', duration: 1800 })
 }
 
+let fanPromptPending = false
+
+export function confirmFanSelection(): Promise<boolean> {
+  if (fanPromptPending) return Promise.resolve(false)
+  fanPromptPending = true
+  return new Promise((resolve) => {
+    uni.showModal({
+      title: '番种提示',
+      content: '当前番种与已选番种存在重复计分关系，是否继续选择？',
+      confirmText: '继续选择',
+      cancelText: '取消',
+      success: ({ confirm }) => resolve(confirm),
+      fail: () => resolve(false),
+      complete: () => { fanPromptPending = false },
+    })
+  })
+}
+
 export function hideKeyboard(): void {
   uni.hideKeyboard()
 }
