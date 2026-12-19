@@ -20,13 +20,16 @@ test('番种组合自动去重并计算最低建议番数', () => {
   assert.ok(result.warnings.some(({ code }) => code === 'duplicate-id'))
 })
 
-test('互斥番种和无番和组合会被阻止', () => {
-  const exclusive = validateFanSelection([1, 9], 152)
-  assert.equal(exclusive.ok, false)
-  assert.ok(exclusive.errors.some(({ code }) => code === 'exclusive'))
+test('主体番种覆盖的低级番只提示不重复计分，无番和会排除其他标签', () => {
+  const covered = validateFanSelection([1, 38, 48], 88)
+  assert.equal(covered.ok, true)
+  assert.deepEqual(covered.effectiveIds, [1])
+  assert.equal(covered.total, 88)
+  assert.ok(covered.warnings.some(({ code }) => code === 'not-counted'))
   const noFan = validateFanSelection([43, 59], 8)
-  assert.equal(noFan.ok, false)
-  assert.ok(noFan.errors.some(({ code }) => code === 'no-fan-exclusive'))
+  assert.equal(noFan.ok, true)
+  assert.deepEqual(noFan.effectiveIds, [43])
+  assert.ok(noFan.warnings.some(({ code }) => code === 'no-fan-exclusive'))
 })
 
 test('非法编号和番数不足会提示修正，手填更高番数会提示复核', () => {

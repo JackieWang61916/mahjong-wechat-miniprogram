@@ -16,7 +16,7 @@ const fields = { winner: 1, discarder: 3, fan: 12, fanIds: [35], adjustments: [0
 test('room discard win sends two distinct seats', () => {
   assert.deepEqual(prepareRoomRound('discard', fields), { ...fields, draw: false })
   assert.throws(() => prepareRoomRound('discard', { ...fields, discarder: 1 }))
-  assert.throws(() => prepareRoomRound('discard', { ...fields, fan: 152, fanIds: [1, 9] }), /互斥番种/)
+  assert.throws(() => prepareRoomRound('discard', { ...fields, fan: 64, fanIds: [1] }), /至少为 88 番/)
 })
 
 test('room self-draw sends the winner as the discarder', () => {

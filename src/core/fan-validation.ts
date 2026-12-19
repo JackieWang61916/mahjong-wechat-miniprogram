@@ -11,6 +11,7 @@ export type FanValidationIssue = {
 
 export type FanValidationResult = {
   normalizedIds: number[]
+  effectiveIds: number[]
   total: number
   suggestedFan: number
   errors: FanValidationIssue[]
@@ -24,16 +25,32 @@ export const FAN_SHORTCUTS = [
   { id: 'no-fan', label: '无番和', fanIds: [43] },
 ] as const
 
-// These are direct subset or alternative-pattern exclusions. They do not try
-// to infer a hand from tiles, because the score entry stores fan labels only.
-const EXCLUSIVE_PAIRS: Array<[number, number]> = [
-  [1, 9], [2, 10], [3, 40], [5, 17], [5, 53], [5, 57], [5, 62],
-  [6, 19], [8, 55], [8, 18], [9, 38], [10, 54], [11, 49], [12, 33],
-  [12, 64], [13, 19], [14, 23], [15, 24], [16, 30], [17, 53], [17, 57],
-  [17, 62], [19, 43], [21, 48], [22, 49], [25, 36], [27, 37], [28, 39],
-  [30, 50], [33, 64], [34, 35], [43, 44], [43, 45], [43, 46], [43, 47],
-  [43, 59],
-]
+// Directly transcribed "不计" relationships from the MCR definition table.
+// The right-hand fan is ignored in the sum when the left-hand fan is selected.
+// The table stores labels only, so it cannot decide tile decomposition rules.
+const NOT_COUNTED_BY: Record<number, number[]> = {
+  1: [38, 48, 65, 66], // 大四喜
+  2: [54, 67], // 大三元
+  4: [22, 59], // 九莲宝灯
+  6: [22, 59], // 连七对
+  7: [51, 59], // 十三幺
+  8: [48, 55], // 清幺九
+  9: [38], // 小四喜
+  10: [54, 67], // 小三元
+  11: [48, 55], // 字一色
+  13: [19, 22, 60], // 一色双龙会
+  14: [24, 68], // 一色四同顺
+  15: [23, 48], // 一色四节高
+  18: [48, 55], // 混幺九
+  19: [59], // 七对
+  20: [51, 59], // 七星不靠
+  21: [48, 61], // 全双刻
+  23: [24], // 一色三同顺
+  24: [23], // 一色三节高
+  26: [61], // 全中
+  29: [60], // 三色双龙会
+  34: [51, 59], // 全不靠
+}
 
 const options = new Map<number, FanOption>(FAN_OPTIONS.map((option) => [option.id, option]))
 
@@ -66,20 +83,27 @@ export function validateFanSelection(fanIds: unknown[], declaredFan?: unknown): 
   }
 
   const noFan = normalizedIds.includes(43)
+  const ignoredIds = new Set<number>()
   if (noFan && normalizedIds.length > 1) {
-    errors.push(issue('no-fan-exclusive', '无番和不能与其他番种同时计分。', normalizedIds.filter((id) => id !== 43)))
+    warnings.push(issue('no-fan-exclusive', '无番和不能与其他番种同时计分，其他标签不会计入。', normalizedIds.filter((id) => id !== 43)))
+    normalizedIds.filter((id) => id !== 43).forEach((id) => ignoredIds.add(id))
   }
-  for (const [left, right] of EXCLUSIVE_PAIRS) {
-    if (seen.has(left) && seen.has(right)) {
-      errors.push(issue(
-        'exclusive',
-        `「${optionName(left)}」与「${optionName(right)}」属于互斥番种，请保留较高或正确的一项。`,
-        [left, right],
-      ))
+  for (const [parent, children] of Object.entries(NOT_COUNTED_BY)) {
+    const left = Number(parent)
+    for (const right of children) {
+      if (seen.has(left) && seen.has(right)) {
+        ignoredIds.add(right)
+        warnings.push(issue(
+          'not-counted',
+          `「${optionName(right)}」已包含在「${optionName(left)}」的牌型中，本次不重复计分。`,
+          [left, right],
+        ))
+      }
     }
   }
 
-  const total = normalizedIds.reduce((sum, id) => sum + (options.get(id)?.fan ?? 0), 0)
+  const effectiveIds = normalizedIds.filter((id) => !ignoredIds.has(id))
+  const total = effectiveIds.reduce((sum, id) => sum + (options.get(id)?.fan ?? 0), 0)
   const suggestedFan = Math.max(MINIMUM_FAN, total)
   const numericFan = Number(declaredFan)
   if (declaredFan !== undefined && Number.isFinite(numericFan)) {
@@ -90,5 +114,5 @@ export function validateFanSelection(fanIds: unknown[], declaredFan?: unknown): 
     }
   }
 
-  return { normalizedIds, total, suggestedFan, errors, warnings, ok: errors.length === 0 }
+  return { normalizedIds, effectiveIds, total, suggestedFan, errors, warnings, ok: errors.length === 0 }
 }
