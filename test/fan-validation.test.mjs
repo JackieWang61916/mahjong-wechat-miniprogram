@@ -9,7 +9,8 @@ const vite = await createServer({
   appType: 'custom',
 })
 after(() => vite.close())
-const { FAN_SHORTCUTS, validateFanSelection } = await vite.ssrLoadModule('/src/core/fan-validation.ts')
+const { FAN_NOT_COUNTED_BY, FAN_SHORTCUTS, validateFanSelection } = await vite.ssrLoadModule('/src/core/fan-validation.ts')
+const { FAN_OPTIONS } = await vite.ssrLoadModule('/src/core/fans.ts')
 
 test('番种组合自动去重并计算最低建议番数', () => {
   const result = validateFanSelection([59, 59, 60], 8)
@@ -46,4 +47,28 @@ test('非法编号和番数不足会提示修正，手填更高番数会提示�
 test('常用快捷组合使用同一套番种 ID', () => {
   assert.deepEqual(FAN_SHORTCUTS.map(({ id }) => id), ['men-qing-ping-he', 'men-qing-duan-yao', 'no-fan'])
   assert.equal(validateFanSelection(FAN_SHORTCUTS[0].fanIds, 8).ok, true)
+})
+
+test('68 个应用番种与官方不计番映射逐项覆盖', () => {
+  assert.equal(FAN_OPTIONS.length, 68)
+  assert.deepEqual(FAN_OPTIONS.map(({ id }) => id), Array.from({ length: 68 }, (_, index) => index + 1))
+  const expected = {
+    1: [38, 48, 65, 66], 2: [54, 67], 4: [22, 59], 6: [22, 59], 7: [51, 59],
+    8: [48, 55], 9: [38], 10: [54, 67], 11: [48, 55], 13: [19, 22, 60],
+    14: [24, 68], 15: [23, 48], 18: [48, 55], 19: [59], 20: [51, 59],
+    21: [48, 61], 23: [24], 26: [61], 29: [60], 31: [61],
+    34: [51, 59], 47: [58], 54: [67],
+  }
+  assert.deepEqual(FAN_NOT_COUNTED_BY, expected)
+  for (const [parentText, children] of Object.entries(expected)) {
+    const parent = Number(parentText)
+    const parentFan = Math.max(8, FAN_OPTIONS.find(({ id }) => id === parent).fan)
+    for (const child of children) {
+      const result = validateFanSelection([parent, child], parentFan)
+      assert.equal(result.ok, true, `${parent}/${child}`)
+      assert.deepEqual(result.effectiveIds, [parent], `${parent}/${child}`)
+      assert.ok(result.warnings.some(({ code, fanIds }) => code === 'not-counted'
+        && fanIds[0] === parent && fanIds[1] === child), `${parent}/${child}`)
+    }
+  }
 })

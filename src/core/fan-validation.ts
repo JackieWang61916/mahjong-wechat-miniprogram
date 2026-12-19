@@ -28,7 +28,7 @@ export const FAN_SHORTCUTS = [
 // Directly transcribed "不计" relationships from the MCR definition table.
 // The right-hand fan is ignored in the sum when the left-hand fan is selected.
 // The table stores labels only, so it cannot decide tile decomposition rules.
-const NOT_COUNTED_BY: Record<number, number[]> = {
+export const FAN_NOT_COUNTED_BY: Readonly<Record<number, readonly number[]>> = {
   1: [38, 48, 65, 66], // 大四喜
   2: [54, 67], // 大三元
   4: [22, 59], // 九莲宝灯
@@ -46,10 +46,12 @@ const NOT_COUNTED_BY: Record<number, number[]> = {
   20: [51, 59], // 七星不靠
   21: [48, 61], // 全双刻
   23: [24], // 一色三同顺
-  24: [23], // 一色三节高
   26: [61], // 全中
   29: [60], // 三色双龙会
   34: [51, 59], // 全不靠
+  31: [61], // 全带五
+  47: [58], // 抢杠和
+  54: [67], // 双箭刻
 }
 
 const options = new Map<number, FanOption>(FAN_OPTIONS.map((option) => [option.id, option]))
@@ -88,7 +90,7 @@ export function validateFanSelection(fanIds: unknown[], declaredFan?: unknown): 
     warnings.push(issue('no-fan-exclusive', '无番和不能与其他番种同时计分，其他标签不会计入。', normalizedIds.filter((id) => id !== 43)))
     normalizedIds.filter((id) => id !== 43).forEach((id) => ignoredIds.add(id))
   }
-  for (const [parent, children] of Object.entries(NOT_COUNTED_BY)) {
+  for (const [parent, children] of Object.entries(FAN_NOT_COUNTED_BY)) {
     const left = Number(parent)
     for (const right of children) {
       if (seen.has(left) && seen.has(right)) {
