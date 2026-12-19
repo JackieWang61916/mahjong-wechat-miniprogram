@@ -34,7 +34,7 @@ const personalCursor = ref<string>()
 const archiveCursor = ref<string>()
 const legacyPageSize = 20
 const deleteLimit = 20
-const displayBatch = 100
+const displayBatch = 20
 const displayLimit = ref(displayBatch)
 const listRevision = ref(0)
 const filtering = computed(() => Boolean(filter.value.date || filter.value.player))
@@ -56,7 +56,8 @@ function blocks<T>(items: T[], size: number): T[][] {
 }
 
 const personalCards = computed(() => displayed(personal.value).map((backup) => ({
-  id: backup.match.id, backup, ...card(backup.match), time: dateLabel(backup.backedUpAt),
+  id: backup.match.id, version: backup.version, backedUpAt: backup.backedUpAt,
+  ...card(backup.match), time: dateLabel(backup.backedUpAt),
 })))
 const archiveCards = computed(() => displayed(archives.value).map((room) => ({
   roomId: room.roomId, path: roomPagePath(room), ...card(room.match), time: dateLabel(room.match.endTime),
@@ -275,12 +276,16 @@ function dateLabel(timestamp: number) {
 }
 
 function playerNames(match: MatchInfo) {
-  return WINDS.map((wind, seat) => match.names[seat] || wind).join(' · ')
+  return WINDS.map((wind, seat) => displayText(match.names[seat] || wind, 20)).join(' · ')
+}
+
+function displayText(value: string, max: number) {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value
 }
 
 function card(match: MatchRecord | ArchiveSummary['match']) {
   return {
-    title: match.name || dateLabel(match.createdAt),
+    title: displayText(match.name || dateLabel(match.createdAt), 32),
     players: playerNames(match),
     rounds: 'roundCount' in match ? match.roundCount : match.records.length,
     date: matchDate(match),
@@ -406,8 +411,10 @@ function tapHistory({ target, currentTarget, mark }: HistoryTap) {
   // 索引只用于定位本代卡片。微信的 mark 在整个卡片上共享，长 ID 和版本只需传一次。
   const row = personalCards.value[position]
   if (!row) return
-  const { id, backup } = row
-  if (mark && (mark.id !== id || Number(mark.version) !== backup.version || Number(mark.time) !== backup.backedUpAt)) return
+  const { id } = row
+  const backup = personal.value.find((item) => item.match.id === id)
+  if (!backup) return
+  if (mark && (mark.id !== id || Number(mark.version) !== row.version || Number(mark.time) !== row.backedUpAt)) return
   if (selectingBackups.value) {
     if (action === 'select') toggleSelected(backup)
   } else if (renamingId.value === id) {
@@ -639,7 +646,7 @@ async function restoreMatch(match: MatchRecord) {
         </text>
         <template v-for="(block, blockIndex) in personalBlocks" :key="blockIndex">
         <view v-for="(row, rowIndex) in block" :key="row.id" class="history-card"
-          :mark:id="row.id" :mark:version="row.backup.version" :mark:time="row.backup.backedUpAt">
+          :mark:id="row.id" :mark:version="row.version" :mark:time="row.backedUpAt">
           <text class="history-name">{{ row.title }}</text>
           <text class="room-meta">{{ row.players }} · {{ row.rounds }} 盘</text>
           <text v-if="!!row.date" class="room-meta">对局日期 {{ row.date }}</text>
