@@ -86,3 +86,13 @@ test('扫码只接受当前小程序加入页携带的房间码', async () => {
   assert.equal(roomCodeFromScanPath(`pages/room/join?scene=${scene}&scene=${scene}`), undefined)
   assert.equal(roomCodeFromScanPath('pages/room/join?scene=invalid'), undefined)
 })
+
+test('邀请卡只在房间版本、有效期和连接状态均可信时可分享', async () => {
+  const { canShareRoomInvitation } = await vite.ssrLoadModule('/src/room/invitation.ts')
+  const ticket = { token: 'token', expiresAt: 2000, version: 7 }
+  assert.equal(canShareRoomInvitation(ticket, 7, 1000, true, 'current'), true)
+  assert.equal(canShareRoomInvitation(ticket, 8, 1000, true, 'current'), false)
+  assert.equal(canShareRoomInvitation(ticket, 7, 2000, true, 'current'), false)
+  assert.equal(canShareRoomInvitation(ticket, 7, 1000, true, 'offline'), false)
+  assert.equal(canShareRoomInvitation(ticket, undefined, 1000, true, 'current'), false)
+})

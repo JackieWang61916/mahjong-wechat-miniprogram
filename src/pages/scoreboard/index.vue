@@ -26,6 +26,7 @@ const showNameModal = ref(false)
 const lockedScoreStyle = ref<{ height: string; '--score-vh': string }>()
 const nameModalStyle = ref<{ top: string; bottom: string }>()
 let releaseNameLayout: ReturnType<typeof setTimeout> | undefined
+let nameEditorGeneration = 0
 
 watch(showNameModal, (isOpen, _previous, onCleanup) => {
   if (!isOpen) return
@@ -33,7 +34,10 @@ watch(showNameModal, (isOpen, _previous, onCleanup) => {
     nameModalStyle.value = { top: `${top}px`, bottom: `${bottom}px` }
   }))
 })
-onUnload(() => clearTimeout(releaseNameLayout))
+onUnload(() => {
+  nameEditorGeneration++
+  clearTimeout(releaseNameLayout)
+})
 const showScoreModal = ref(false)
 const showChaseModal = ref(false)
 const showResetModal = ref(false)
@@ -106,23 +110,43 @@ function confirmScoreReset() {
 }
 
 function openNameEditor() {
-  uni.createSelectorQuery().select('.score-card').boundingClientRect((rect) => {
-    if (showNameModal.value) return
+  if (showNameModal.value) return
+  const generation = ++nameEditorGeneration
+  let settled = false
+  const open = (rect?: { height?: number } | { height?: number }[] | null) => {
+    if (settled || generation !== nameEditorGeneration || showNameModal.value) return
+    settled = true
     clearTimeout(releaseNameLayout)
     if (rect && !Array.isArray(rect) && rect.height) {
-      const { windowHeight, windowTop = 0, windowBottom = 0 } = uni.getWindowInfo()
-      lockedScoreStyle.value = {
-        height: `${rect.height}px`,
-        '--score-vh': `${(windowHeight + windowTop + windowBottom) / 100}px`,
+      try {
+        const { windowHeight, windowTop = 0, windowBottom = 0 } = uni.getWindowInfo()
+        lockedScoreStyle.value = {
+          height: `${rect.height}px`,
+          '--score-vh': `${(windowHeight + windowTop + windowBottom) / 100}px`,
+        }
+      } catch {
+        lockedScoreStyle.value = undefined
       }
     }
     nameDraft.value = [...state.value.names]
     nameError.value = ''
     showNameModal.value = true
-  }).exec()
+  }
+  // 布局查询在部分安卓真机上可能不回调。保留测量结果，同时用短超时保证编辑入口有响应。
+  const fallback = setTimeout(() => open(), 180)
+  try {
+    uni.createSelectorQuery().select('.score-card').boundingClientRect((rect) => {
+      clearTimeout(fallback)
+      open(rect)
+    }).exec()
+  } catch {
+    clearTimeout(fallback)
+    open()
+  }
 }
 
 function closeNameEditor() {
+  nameEditorGeneration++
   hideKeyboard()
   showNameModal.value = false
   // Keep the table pinned while the keyboard dismissal animation finishes.

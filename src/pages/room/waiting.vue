@@ -5,6 +5,7 @@ import { getAppShareMessage } from '../../adapters/navigation'
 import { formatTimestamp, WINDS } from '../../core/matches'
 import { prepareRoomAvatar } from '../../room/avatar'
 import { callRoom, getRoomMessage, makeOperationId, RoomError } from '../../room/client'
+import { canShareRoomInvitation, type RoomInvitation } from '../../room/invitation'
 import type { RoomSnapshot } from '../../room/types'
 import { useRoom } from '../../room/useRoom'
 import { roomPagePath } from './page-path'
@@ -14,7 +15,7 @@ const { snapshot, connection, errorMessage, refresh, apply } = useRoom(roomId)
 const actionError = ref('')
 const pending = ref<'invite' | 'seat' | 'remove' | 'start' | ''>('')
 const selectedSeat = ref<number | null>(null)
-const invitation = ref<{ token: string; expiresAt: number; version: number } | null>(null)
+const invitation = ref<RoomInvitation | null>(null)
 const roomCode = ref<{ imageUrl: string; expiresAt: number } | null>(null)
 const roomCodeError = ref('')
 const roomCodeLoading = ref(false)
@@ -80,7 +81,10 @@ watch(editable, () => { void loadRoomCode() })
 
 onShareAppMessage((event) => {
   const invite = invitation.value
-  if (event.from !== 'button' || !invite || invite.expiresAt <= Date.now() || !editable.value) return getAppShareMessage()
+  const current = snapshot.value
+  // 房间版本变化后，旧邀请可能已被服务端撤销。网络恢复前也不要把本地旧凭证继续分享出去。
+  const shareable = canShareRoomInvitation(invite, current?.version, Date.now(), editable.value, connection.value)
+  if (event.from !== 'button' || !invite || !shareable) return getAppShareMessage()
   return {
     title: '邀请你加入国标麻将计分房间',
     path: `/pages/room/join?roomId=${encodeURIComponent(roomId.value)}&token=${encodeURIComponent(invite.token)}`,
