@@ -501,7 +501,7 @@ test('旧数组在首次写入时迁移为索引和独立对局键，保留原�
   const next = newMatchRecord('new', 3000)
   updateMatch(next)
   const indexKey = `${MATCH_STORAGE_KEY}-index-v2`
-  assert.deepEqual(cache.get(indexKey), ['new', 'old-a', 'old-b'])
+  assert.deepEqual(cache.get(indexKey).ids, ['new', 'old-a', 'old-b'])
   assert.equal(cache.has(MATCH_STORAGE_KEY), false)
   assert.deepEqual(loadMatches().map((match) => match.id), ['new', 'old-a', 'old-b'])
   assert.ok(cache.has(`${MATCH_STORAGE_KEY}-record-v2:new`))
@@ -558,6 +558,26 @@ test('独立存储迁移失败保留旧数组，修复后可以安全重试', (t
   updateMatch(newMatchRecord('new-safe', 2000))
   assert.equal(cache.has(MATCH_STORAGE_KEY), false)
   assert.deepEqual(loadMatches().map((match) => match.id), ['new-safe', 'legacy-safe'])
+})
+
+test('索引校验失败时可以从独立对局键重建顺序', (t) => {
+  const first = newMatchRecord('first', 1000)
+  const second = newMatchRecord('second', 2000)
+  const indexKey = `${MATCH_STORAGE_KEY}-index-v2`
+  const cache = new Map([
+    [indexKey, { version: 2, ids: ['first', 'second'], checksum: 'broken' }],
+    [`${MATCH_STORAGE_KEY}-record-v2:first`, first],
+    [`${MATCH_STORAGE_KEY}-record-v2:second`, second],
+  ])
+  globalThis.uni = {
+    getStorageSync: (key) => cache.get(key),
+    setStorageSync: (key, value) => cache.set(key, structuredClone(value)),
+    getStorageInfoSync: () => ({ keys: [...cache.keys()] }),
+  }
+  t.after(() => { delete globalThis.uni })
+  assert.deepEqual(loadMatches().map((match) => match.id), ['second', 'first'])
+  assert.deepEqual(cache.get(indexKey).ids, ['second', 'first'])
+  assert.notEqual(cache.get(indexKey).checksum, 'broken')
 })
 
 test('首页计数与历史页兼容相同的旧存档，无需解析盘分', (t) => {

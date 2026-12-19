@@ -9,8 +9,18 @@ const MATCH_INDEX_SUFFIX = '-index-v2'
 const MATCH_RECORD_SUFFIX = '-record-v2:'
 
 type StoredMatch = { id?: unknown }
+type StoredIndex = { version: 2; ids: string[]; checksum: string }
 type MatchStorageLayout = { indexKey: string; recordKey: (id: string) => string }
 let simulatorMatches: StoredMatch[] = []
+
+function indexChecksum(ids: string[]): string {
+  let hash = 2166136261
+  for (const char of ids.join('\0')) {
+    hash ^= char.charCodeAt(0)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
 
 function matchStorageLayout(key: string): MatchStorageLayout {
   return {
@@ -98,10 +108,43 @@ function readIndependentIndex(key: string | undefined): string[] | undefined {
     if (new Set(saved).size !== saved.length) throw new Error('Invalid match index')
     return [...saved]
   }
+  if (isStoredIndex(saved)) {
+    const ids = [...saved.ids]
+    if (new Set(ids).size !== ids.length) throw new Error('Invalid match index')
+    if (saved.checksum === indexChecksum(ids)) return ids
+    const rebuilt = rebuildIndependentIndex(key)
+    if (rebuilt) {
+      writeIndependentIndex(key, rebuilt)
+      return rebuilt
+    }
+    throw new Error('Corrupt match index')
+  }
   // Some test doubles return the legacy value for every key. Treat that as an
   // absent index when the index key itself is not registered.
   if (!hasStorageKey(indexKey)) return
   throw new Error('Invalid match index')
+}
+
+function rebuildIndependentIndex(key: string): string[] | undefined {
+  const prefix = `${key}${MATCH_RECORD_SUFFIX}`
+  let keys: string[] = []
+  try {
+    keys = (uni.getStorageInfoSync?.()?.keys ?? []).filter((item) => item.startsWith(prefix))
+  } catch {
+    return
+  }
+  const records: Array<{ id: string; value: StoredMatch }> = []
+  for (const recordKey of keys) {
+    const id = decodeURIComponent(recordKey.slice(prefix.length))
+    const value = readStorageValue(recordKey)
+    if (!isStoredMatch(value)) return
+    records.push({ id, value })
+  }
+  return records
+    .sort((left, right) => Number((right.value as { createdAt?: unknown }).createdAt ?? 0)
+      - Number((left.value as { createdAt?: unknown }).createdAt ?? 0)
+      || left.id.localeCompare(right.id))
+    .map(({ id }) => id)
 }
 
 function readIndependentRecords(key: string, ids: string[]): StoredMatch[] {
@@ -116,6 +159,14 @@ function readIndependentRecords(key: string, ids: string[]): StoredMatch[] {
 // Same top-level acceptance rule as readMatchRecord, without reading any rounds.
 function isStoredMatch(value: unknown): value is StoredMatch {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isStoredIndex(value: unknown): value is StoredIndex {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    && (value as { version?: unknown }).version === 2
+    && Array.isArray((value as { ids?: unknown }).ids)
+    && (value as { ids: unknown[] }).ids.every((id) => typeof id === 'string' && id.length > 0)
+    && typeof (value as { checksum?: unknown }).checksum === 'string'
 }
 
 // The native storage bridge may reorder object keys when decoding JSON.
@@ -139,9 +190,11 @@ function writeIndependentRecord(key: string, record: StoredMatch): void {
 
 function writeIndependentIndex(key: string, ids: string[]): void {
   const { indexKey } = matchStorageLayout(key)
-  uni.setStorageSync(indexKey, ids)
+  uni.setStorageSync(indexKey, { version: 2, ids, checksum: indexChecksum(ids) })
   const saved = readStorageValue(indexKey)
-  if (!Array.isArray(saved) || saved.length !== ids.length || saved.some((id, index) => id !== ids[index])) {
+  if (!isStoredIndex(saved)
+      || saved.ids.length !== ids.length || saved.ids.some((id: unknown, index: number) => id !== ids[index])
+      || saved.checksum !== indexChecksum(ids)) {
     throw new Error('Match index write was not confirmed')
   }
 }
