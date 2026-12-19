@@ -387,6 +387,31 @@ test('云函数拒绝低于已选主体番种的番数，避免客户端校验�
   }, 'INVALID')
 })
 
+test('房主录分后四个成员同步看到同一不计番合计和版本', async () => {
+  const { call, playing } = fixture()
+  const initial = await playing()
+  const recorded = await call('host-secret', 'record', {
+    roomId: initial.roomId,
+    index: 0,
+    draft: { ...rules.emptyRound(), fan: 88, winner: 1, discarder: 3, fanIds: [1, 38, 48] },
+    expectedVersion: initial.version,
+    operationId: 'official-not-counted-sync',
+  })
+  assert.deepEqual(recorded.match.records[0].fanIds, [1, 38, 48])
+  assert.deepEqual(rules.scoreSummary(recorded.match.records).totals, [-8, 112, -8, -96])
+
+  const views = await Promise.all(['host-secret', 'south-secret', 'west-secret', 'north-secret']
+    .map((openId) => call(openId, 'get', { roomId: initial.roomId })))
+  for (const { snapshot } of views) {
+    assert.equal(snapshot.version, recorded.version)
+    assert.deepEqual(snapshot.match, recorded.match)
+    assert.deepEqual(rules.scoreSummary(snapshot.match.records).totals, [-8, 112, -8, -96])
+  }
+  for (const openId of ['host-secret', 'south-secret', 'west-secret', 'north-secret']) {
+    assert.deepEqual(await call(openId, 'get', { roomId: initial.roomId, knownVersion: recorded.version }), { snapshot: null })
+  }
+})
+
 test('两个房主端争改同版本时仅一项写入成功', async () => {
   const { raw, playing } = fixture()
   const room = await playing()
