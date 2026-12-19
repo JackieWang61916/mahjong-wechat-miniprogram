@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, triggerRef, type ShallowRef } from 'vue'
-import { onHide, onReachBottom, onShow, onUnload } from '@dcloudio/uni-app'
+import { computed, ref, shallowRef, triggerRef, watch, type ShallowRef } from 'vue'
+import { onHide, onPageScroll, onReachBottom, onShow, onUnload } from '@dcloudio/uni-app'
 import { showMessage } from '../../adapters/feedback'
 import { emptyMatch, loadMatches, updateMatch } from '../../adapters/storage'
 import { formatTimestamp, roundLabels, scoreSummary, WINDS, type MatchRecord } from '../../core/matches'
 import { callRoom, getRoomMessage, RoomError } from '../../room/client'
 import type { ArchiveSummary, PersonalMatchBackup, RoomActions } from '../../room/types'
 import { roomPagePath } from './page-path'
+import { adjustHistoryScrollAfterRemoval, projectHistoryWindow } from './history-window'
 
 type HistoryPage = RoomActions['historyPage']['output']
 type MatchInfo = Omit<ArchiveSummary['match'], 'roundCount'>
@@ -36,6 +37,14 @@ const legacyPageSize = 20
 const deleteLimit = 20
 const displayBatch = 20
 const displayLimit = ref(displayBatch)
+const windowEstimate = 150
+const windowSlots = 8
+const windowOverscan = 2
+const windowThreshold = windowSlots
+const personalScrollTop = ref(0)
+const archiveScrollTop = ref(0)
+const personalHeights = ref(new Map<number, number>())
+const archiveHeights = ref(new Map<number, number>())
 const listRevision = ref(0)
 const filtering = computed(() => Boolean(filter.value.date || filter.value.player))
 const searching = computed(() => filtering.value && loading.value)
@@ -44,26 +53,61 @@ let historyRequest = 0
 let viewGeneration = 0
 let visible = false
 
-// uni-app 在数组缩短时重传整个数组。删除或重排后分批展示，保留缓存供离线查看。
-function displayed<T>(items: T[]) {
-  return items.slice(0, displayLimit.value)
-}
-
-function blocks<T>(items: T[], size: number): T[][] {
-  const result: T[][] = []
-  for (let index = 0; index < items.length; index += size) result.push(items.slice(index, index + size))
-  return result
-}
-
-const personalCards = computed(() => displayed(personal.value).map((backup) => ({
+const personalCardsAll = computed(() => personal.value.map((backup) => ({
   id: backup.match.id, version: backup.version, backedUpAt: backup.backedUpAt,
   ...card(backup.match), time: dateLabel(backup.backedUpAt),
 })))
-const archiveCards = computed(() => displayed(archives.value).map((room) => ({
+const archiveCardsAll = computed(() => archives.value.map((room) => ({
   roomId: room.roomId, path: roomPagePath(room), ...card(room.match), time: dateLabel(room.match.endTime),
 })))
-const personalBlocks = computed(() => blocks(personalCards.value, displayBatch))
-const archiveBlocks = computed(() => blocks(archiveCards.value, displayBatch))
+const personalWindowActive = computed(() => personalCardsAll.value.length > windowThreshold)
+const archiveWindowActive = computed(() => archiveCardsAll.value.length > windowThreshold)
+const personalWindow = computed(() => projectHistoryWindow(personalCardsAll.value, personalScrollTop.value, personalHeights.value,
+  { estimate: windowEstimate, slotCount: windowSlots, overscan: windowOverscan }))
+const archiveWindow = computed(() => projectHistoryWindow(archiveCardsAll.value, archiveScrollTop.value, archiveHeights.value,
+  { estimate: windowEstimate, slotCount: windowSlots, overscan: windowOverscan }))
+const personalRenderRows = computed(() => personalWindowActive.value
+  ? personalWindow.value.rows.map(({ row, index, slot }) => ({ row, index, slot }))
+  : personalCardsAll.value.slice(0, displayLimit.value).map((row, index) => ({ row, index, slot: index })))
+const archiveRenderRows = computed(() => archiveWindowActive.value
+  ? archiveWindow.value.rows.map(({ row, index, slot }) => ({ row, index, slot }))
+  : archiveCardsAll.value.slice(0, displayLimit.value).map((row, index) => ({ row, index, slot: index })))
+
+let windowMeasureTimer: ReturnType<typeof setTimeout> | undefined
+function measureWindowRows() {
+  if (typeof uni.createSelectorQuery !== 'function') return
+  clearTimeout(windowMeasureTimer)
+  windowMeasureTimer = setTimeout(() => {
+    try {
+      uni.createSelectorQuery().selectAll('.history-window-card').boundingClientRect((rects) => {
+        const rows = active.value === 'personal' ? personalRenderRows.value : archiveRenderRows.value
+        const target = active.value === 'personal' ? personalHeights : archiveHeights
+        if (!Array.isArray(rects)) return
+        const next = new Map(target.value)
+        rects.forEach((rect, index) => {
+          const row = rows[index]
+          if (row && rect?.height) next.set(row.index, rect.height)
+        })
+        target.value = next
+      }).exec()
+    } catch {}
+  }, 0)
+}
+
+function restoreWindowScroll(scrollTop: number) {
+  if (typeof uni.pageScrollTo !== 'function') return
+  setTimeout(() => {
+    try { uni.pageScrollTo({ scrollTop, duration: 0 }) } catch {}
+  }, 0)
+}
+
+onPageScroll(({ scrollTop }) => {
+  const current = Math.max(0, scrollTop || 0)
+  if (active.value === 'personal' && personalWindowActive.value) personalScrollTop.value = current
+  if (active.value === 'archive' && archiveWindowActive.value) archiveScrollTop.value = current
+  measureWindowRows()
+})
+watch([personalRenderRows, archiveRenderRows], measureWindowRows)
 
 onReachBottom(() => {
   const items = active.value === 'personal' ? personal.value : archives.value
@@ -82,6 +126,7 @@ onShow(() => {
   listRevision.value++
   void loadHistory()
   if (selectingLocal.value) readLocalMatches()
+  measureWindowRows()
 })
 
 function invalidateView() {
@@ -145,6 +190,10 @@ function clearSearch() {
 
 function refreshFromHeader() {
   displayLimit.value = displayBatch
+  personalScrollTop.value = 0
+  archiveScrollTop.value = 0
+  personalHeights.value = new Map()
+  archiveHeights.value = new Map()
   void loadHistory()
 }
 
@@ -396,7 +445,7 @@ function tapHistory({ target, currentTarget, mark }: HistoryTap) {
   const { action, id: targetId, index } = target.dataset || {}
   if (!action || !visible || saving.value || Number(currentTarget.dataset.revision) !== listRevision.value) return
   if (active.value === 'archive') {
-    if (action === 'hide' && targetId && archiveCards.value.some((room) => room.roomId === targetId)) {
+    if (action === 'hide' && targetId && archiveCardsAll.value.some((room) => room.roomId === targetId)) {
       void hideArchive(targetId)
     }
     return
@@ -409,7 +458,7 @@ function tapHistory({ target, currentTarget, mark }: HistoryTap) {
     return
   }
   // 索引只用于定位本代卡片。微信的 mark 在整个卡片上共享，长 ID 和版本只需传一次。
-  const row = personalCards.value[position]
+  const row = personalCardsAll.value[position]
   if (!row) return
   const { id } = row
   const backup = personal.value.find((item) => item.match.id === id)
@@ -483,8 +532,21 @@ async function deleteBackups(rows: PersonalMatchBackup[]) {
     if (generation === viewGeneration) {
       listRevision.value++
       const removed = new Set(rows.map((item) => item.match.id))
+      const before = personalCardsAll.value
+      const removedIndices = before.flatMap((item, index) => removed.has(item.id) ? [index] : [])
+      const nextScrollTop = adjustHistoryScrollAfterRemoval(
+        personalScrollTop.value,
+        personalWindowActive.value ? personalWindow.value.start : 0,
+        removedIndices,
+        personalHeights.value,
+        windowEstimate,
+      )
       displayLimit.value = displayBatch
       personal.value = personal.value.filter((item) => !removed.has(item.match.id))
+      // 删除会让后续记录的索引前移，丢弃旧测量，避免把展开高度套到错误记录。
+      personalHeights.value = new Map()
+      personalScrollTop.value = nextScrollTop
+      restoreWindowScroll(nextScrollTop)
       if (removed.has(expanded.value)) expanded.value = ''
       endSelection()
       showMessage('已删除云端备份')
@@ -521,8 +583,20 @@ async function hideArchive(roomId: string) {
     if (!confirmed || generation !== viewGeneration) return
     await callRoom('hideArchive', { roomId })
     if (generation === viewGeneration) {
+      const before = archiveCardsAll.value
+      const removedIndex = before.findIndex((item) => item.roomId === roomId)
+      const nextScrollTop = adjustHistoryScrollAfterRemoval(
+        archiveScrollTop.value,
+        archiveWindowActive.value ? archiveWindow.value.start : 0,
+        removedIndex < 0 ? [] : [removedIndex],
+        archiveHeights.value,
+        windowEstimate,
+      )
       displayLimit.value = displayBatch
       archives.value = archives.value.filter((item) => item.roomId !== roomId)
+      archiveHeights.value = new Map()
+      archiveScrollTop.value = nextScrollTop
+      restoreWindowScroll(nextScrollTop)
       showMessage('已移出我的归档')
     }
     if (visible && active.value === 'archive') void loadHistory()
@@ -644,35 +718,37 @@ async function restoreMatch(match: MatchRecord) {
         <text v-else-if="!personal.length" class="room-meta room-empty">
           {{ filtering ? '未找到符合条件的对局。' : '还没有个人云备份。' }}
         </text>
-        <template v-for="(block, blockIndex) in personalBlocks" :key="blockIndex">
-        <view v-for="(row, rowIndex) in block" :key="row.id" class="history-card"
-          :mark:id="row.id" :mark:version="row.version" :mark:time="row.backedUpAt">
-          <text class="history-name">{{ row.title }}</text>
-          <text class="room-meta">{{ row.players }} · {{ row.rounds }} 盘</text>
-          <text v-if="!!row.date" class="room-meta">对局日期 {{ row.date }}</text>
-          <text class="room-meta">备份于 {{ row.time }}</text>
-          <button v-if="selectingBackups" class="room-button compact" :class="{ primary: selectedIds.includes(row.id) }"
-            :aria-pressed="selectedIds.includes(row.id)" :disabled="saving" data-action="select" :data-index="blockIndex * displayBatch + rowIndex">
-            {{ selectedIds.includes(row.id) ? '已选' : '选择' }}
+        <view class="history-window-anchor"></view>
+        <view class="history-window-spacer" :style="{ height: (personalWindowActive ? personalWindow.topHeight : 0) + 'px' }"></view>
+        <template v-for="entry in personalRenderRows" :key="entry.slot">
+        <view class="history-card history-window-card" :data-window-index="entry.index"
+          :mark:id="entry.row.id" :mark:version="entry.row.version" :mark:time="entry.row.backedUpAt">
+          <text class="history-name">{{ entry.row.title }}</text>
+          <text class="room-meta">{{ entry.row.players }} · {{ entry.row.rounds }} 盘</text>
+          <text v-if="!!entry.row.date" class="room-meta">对局日期 {{ entry.row.date }}</text>
+          <text class="room-meta">备份于 {{ entry.row.time }}</text>
+          <button v-if="selectingBackups" class="room-button compact" :class="{ primary: selectedIds.includes(entry.row.id) }"
+            :aria-pressed="selectedIds.includes(entry.row.id)" :disabled="saving" data-action="select" :data-index="entry.index">
+            {{ selectedIds.includes(entry.row.id) ? '已选' : '选择' }}
           </button>
-          <view v-else-if="renamingId === row.id" class="history-rename">
+          <view v-else-if="renamingId === entry.row.id" class="history-rename">
             <input key="rename" :value="renameDraft" class="room-name-input" placeholder="对局名称" :maxlength="200" :disabled="saving"
-              confirm-type="done" :data-id="row.id" :data-revision="listRevision" @input="editRename" @confirm="editRename" />
+              confirm-type="done" :data-id="entry.row.id" :data-revision="listRevision" @input="editRename" @confirm="editRename" />
             <text v-if="renameError" class="room-error" aria-live="polite">{{ renameError }}</text>
             <view class="history-actions">
-              <button class="room-button compact primary" :disabled="saving" data-action="save" :data-index="blockIndex * displayBatch + rowIndex">保存名称</button>
-              <button class="room-button compact" :disabled="saving" data-action="cancel" :data-index="blockIndex * displayBatch + rowIndex">取消</button>
+              <button class="room-button compact primary" :disabled="saving" data-action="save" :data-index="entry.index">保存名称</button>
+              <button class="room-button compact" :disabled="saving" data-action="cancel" :data-index="entry.index">取消</button>
             </view>
           </view>
           <view v-else class="history-actions">
-            <button class="room-button compact" :disabled="saving" data-action="detail" :data-index="blockIndex * displayBatch + rowIndex">
-              {{ expanded === row.id ? '收起' : '查看' }}
+            <button class="room-button compact" :disabled="saving" data-action="detail" :data-index="entry.index">
+              {{ expanded === entry.row.id ? '收起' : '查看' }}
             </button>
-            <button class="room-button compact" :disabled="saving" data-action="restore" :data-index="blockIndex * displayBatch + rowIndex">恢复到本机</button>
-            <button class="room-button compact" :disabled="saving" data-action="rename" :data-index="blockIndex * displayBatch + rowIndex">重命名</button>
-            <button class="room-button compact danger" :disabled="saving" data-action="delete" :data-index="blockIndex * displayBatch + rowIndex">删除</button>
+            <button class="room-button compact" :disabled="saving" data-action="restore" :data-index="entry.index">恢复到本机</button>
+            <button class="room-button compact" :disabled="saving" data-action="rename" :data-index="entry.index">重命名</button>
+            <button class="room-button compact danger" :disabled="saving" data-action="delete" :data-index="entry.index">删除</button>
           </view>
-          <view v-if="detail && (detail.match.id === row.id || undefined)" class="history-scores">
+          <view v-if="detail && (detail.match.id === entry.row.id || undefined)" class="history-scores">
             <view class="history-score-row history-score-head">
               <text>盘次</text>
               <text v-for="(wind, seat) in WINDS" :key="wind">{{ detail.match.names[seat] || wind }}</text>
@@ -688,6 +764,7 @@ async function restoreMatch(match: MatchRecord) {
           </view>
         </view>
         </template>
+        <view class="history-window-spacer" :style="{ height: (personalWindowActive ? personalWindow.bottomHeight : 0) + 'px' }"></view>
         <button v-if="!!personalCursor && personal.length <= displayLimit" class="room-button compact full" :loading="loading"
           :disabled="saving || loading" @tap="loadHistory(true)">加载更多</button>
       </view>
@@ -705,17 +782,20 @@ async function restoreMatch(match: MatchRecord) {
       <text v-else-if="!archives.length" class="room-meta room-empty">
         {{ filtering ? '未找到符合条件的对局。' : '还没有已保存的房间对局。' }}
       </text>
-      <template v-for="(block, blockIndex) in archiveBlocks" :key="blockIndex">
-      <view v-for="room in block" :key="room.roomId" class="history-card">
-        <navigator class="archive-link" :url="room.path">
-          <text class="history-name">{{ room.title }}</text>
-          <text class="room-meta">{{ room.players }} · {{ room.rounds }} 盘</text>
-          <text v-if="!!room.date" class="room-meta">对局日期 {{ room.date }}</text>
-          <text class="room-meta">结束于 {{ room.time }}</text>
+      <view class="history-window-anchor"></view>
+      <view class="history-window-spacer" :style="{ height: (archiveWindowActive ? archiveWindow.topHeight : 0) + 'px' }"></view>
+      <template v-for="entry in archiveRenderRows" :key="entry.slot">
+      <view class="history-card history-window-card" :data-window-index="entry.index">
+        <navigator class="archive-link" :url="entry.row.path">
+          <text class="history-name">{{ entry.row.title }}</text>
+          <text class="room-meta">{{ entry.row.players }} · {{ entry.row.rounds }} 盘</text>
+          <text v-if="!!entry.row.date" class="room-meta">对局日期 {{ entry.row.date }}</text>
+          <text class="room-meta">结束于 {{ entry.row.time }}</text>
         </navigator>
-        <button class="room-button compact danger" :disabled="saving" data-action="hide" :data-id="room.roomId">移出我的归档</button>
+        <button class="room-button compact danger" :disabled="saving" data-action="hide" :data-id="entry.row.roomId">移出我的归档</button>
       </view>
       </template>
+      <view class="history-window-spacer" :style="{ height: (archiveWindowActive ? archiveWindow.bottomHeight : 0) + 'px' }"></view>
       <button v-if="!!archiveCursor && archives.length <= displayLimit" class="room-button compact full" :loading="loading"
         :disabled="saving || loading" @tap="loadHistory(true)">加载更多</button>
     </view>
@@ -731,6 +811,7 @@ async function restoreMatch(match: MatchRecord) {
 .history-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10rpx; }
 .history-selection, .history-rename { margin-top: 12rpx; }
 .history-card { display: grid; gap: 6rpx; margin-top: 18rpx; padding: 18rpx; border: 1px solid var(--ui-line); border-radius: 12rpx; background: var(--ui-bg); }
+.history-window-spacer { display: block; width: 100%; pointer-events: none; }
 .history-name { color: var(--ui-ink); font-size: 28rpx; font-weight: 700; overflow-wrap: anywhere; }
 .history-actions { display: flex; flex-wrap: wrap; gap: 10rpx; margin-top: 6rpx; }
 .history-card > .room-button { justify-self: start; margin-top: 6rpx; }

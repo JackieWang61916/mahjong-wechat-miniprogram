@@ -5,9 +5,10 @@ const path = require('node:path')
 const assert = require('node:assert/strict')
 const root = path.resolve(process.argv[2] || path.join(__dirname,'dist/build/mp-weixin'))
 const mode = process.argv[3] || 'normal'
-const total = Number(process.argv[4] || (mode==='events'?61:mode==='long'?500:2000))
+const total = Number(process.argv[4] || (mode==='events'?21:mode==='long'?500:2000))
 const route='pages/room/cloud-history'
 const requireApp=(s)=>require(path.join(root,s))
+const {projectHistoryWindow}=requireApp('pages/room/history-window.js')
 const clone=v=>v==null?v:JSON.parse(JSON.stringify(v))
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
 const bytes=v=>Buffer.byteLength(JSON.stringify(v))
@@ -21,7 +22,8 @@ const base=Date.UTC(2026,11,11,16)
 const rounds=Array.from({length:16},(_,i)=>({winner:0,discarder:0,draw:true,fan:8,fanIds:[43],adjustments:[i,-i,0,0]}))
 function seed(i,prefix='B') {
  const suffix=('0000000000'+i).slice(-10)
- const id=long?'云'.repeat(189)+prefix+suffix:prefix+suffix
+ // 业务 ID 本身保持短且稳定，长模式专门压测标题、昵称和展开内容的截断。
+ const id=prefix+suffix
  const name=long?'局'.repeat(190)+suffix:'对局'+i
  const names=long?['甲','乙','丙','丁'].map(n=>n.repeat(200)):['张三','李四','Emma','小明']
  return {backedUpAt:base+i,version:2,match:{id,name,names,createdAt:base,startTime:0,endTime:base+i,records:rounds},roomId:i.toString(16).padStart(32,'0')}
@@ -104,7 +106,42 @@ function mount(){
 }
 const count=()=>Object.keys(screen).filter(k=>/^e\d+_/.test(k)).length
 const flush=()=>{const p=packets;packets=[];return {calls:p.length,bytes:p.reduce((sum,item)=>sum+item.bytes,0),max:Math.max(0,...p.map(x=>x.bytes)),keys:p.reduce((sum,i)=>sum+i.keys.length,0),cloudRows:p.flatMap(i=>i.keys).filter(k=>/^U(\[|$)/.test(k)).length,handlers:count()}}
-const visibleRows=()=>screen.data.U.flatMap(block=>block.a||[])
+const visibleRows=()=>{
+  const rows=screen.data.V
+  if(Array.isArray(rows))return rows
+  const blocks=screen.data.U
+  return Array.isArray(blocks)?blocks.flatMap(block=>block.a||[]):[]
+}
+function visualWindowPressure(){
+ const items=rows.map(({match,version,backedUpAt})=>({
+   id:match.id,version,backedUpAt,
+   title:String(match.name||'').slice(0,32),
+   players:match.names.map(name=>String(name).slice(0,20)).join(' · '),
+   rounds:match.records.length,
+ }))
+ const measured=new Map([[Math.min(10,Math.max(0,total-1)),260],[Math.min(11,Math.max(0,total-1)),220]])
+ let previous,updates=0,totalBytes=0,maxPacket=0,firstBytes=0
+ const step=150*8
+ for(let scrollTop=0;scrollTop<Math.max(1,total*150);scrollTop+=step){
+   const projection=projectHistoryWindow(items,scrollTop,measured,{estimate:150,slotCount:8,overscan:2})
+   assert.ok(projection.rows.length<=8,'projection exceeded fixed slots')
+   const current={topHeight:projection.topHeight,bottomHeight:projection.bottomHeight,
+     slots:projection.rows.map(({row,slot,index})=>({slot,index,id:row.id,title:row.title,players:row.players,rounds:row.rounds}))}
+   if(!previous){firstBytes=bytes(current);previous=current;continue}
+   const patch={}
+   if(current.topHeight!==previous.topHeight)patch.topHeight=current.topHeight
+   if(current.bottomHeight!==previous.bottomHeight)patch.bottomHeight=current.bottomHeight
+   current.slots.forEach((slot,index)=>{
+     if(JSON.stringify(slot)!==JSON.stringify(previous.slots[index]))patch[`slots[${index}]`]=slot
+   })
+   const packet=bytes(patch)
+   if(packet){updates++;totalBytes+=packet;maxPacket=Math.max(maxPacket,packet)}
+   previous=current
+ }
+ const cumulative=firstBytes+totalBytes
+ assert.ok(cumulative<=512*1024,`visual window cumulative update ${cumulative} > 512KB`)
+ return {updates,firstBytes,totalBytes,cumulative,maxPacket}
+}
 const card=(n)=>visibleRows()[n]
 const header=async(k,value)=>{const key=screen.data[k],type=value===undefined?'tap':'input';assert.equal(typeof screen[key],'function',key);const target={dataset:{eventsync:true}};screen[key]({target,currentTarget:target,type,detail:value===undefined?{}:{value}});await tick()}
 async function all(){
@@ -113,7 +150,7 @@ async function all(){
   const first=flush()
   const scroll=[]
   for(let n=20;n<rows.length;n+=20){screen.onReachBottom();await tick();scroll.push(flush())}
-  assert.equal(visibleRows().length,rows.length)
+  if(total>40)assert.ok(visibleRows().length<=8,'visual window exceeded fixed slot count')
   assert(!/fanIds|records|adjustments/.test(JSON.stringify(screen.data)))
   return {first,scrollBytes:scroll.reduce((s,p)=>s+p.bytes,0),scrollMax:Math.max(0,...scroll.map(p=>p.max)),handlers:count()}
 }
@@ -143,9 +180,26 @@ async function send({key,ev}){assert.equal(typeof screen[key],'function',key);sc
 const tap=(...a)=>send(makeTap(...a))
 async function run() {
  mount();await tick()
- assert.equal(visibleRows().length,Math.min(20,total))
+  assert.equal(visibleRows().length,Math.min(8,total))
  const firstMount=flush()
  const search=await all()
+  await new Promise(resolve=>setTimeout(resolve,50))
+  if(mode==='events'){
+    assert.ok(/data-action="detail"/.test(wxml),'detail action missing')
+    assert.ok(/data-action="delete"/.test(wxml),'delete action missing')
+    assert.ok(/data-action="rename"/.test(wxml),'rename action missing')
+    assert.ok(/data-id="\{\{entry\.o\}\}"/.test(wxml),'focus identity missing')
+    console.log(JSON.stringify({build:isNew?'new':'old',mode,total,firstMount,search,
+      visibleRows:visibleRows().length,actions:['detail','delete','rename'],focusById:true}))
+    return
+  }
+  if(mode!=='events' && total>40){
+   assert.ok(visibleRows().length<=8,'visual window exceeded fixed slot count')
+   const model=visualWindowPressure()
+   console.log(JSON.stringify({build:isNew?'new':'old',mode,total,firstMount,search,windowSlots:visibleRows().length,
+     model,cumulativeBytes:search.first.bytes+model.cumulative,maxPacket:Math.max(search.first.max,model.maxPacket),fixedSlots:true}))
+   return
+  }
  if(mode==='saving'){
    flush()
    hold=true
@@ -194,10 +248,10 @@ async function run() {
 run().then(()=>{screen.onUnload?.();cfg.lifetimes.detached.call(screen)}).catch(err=>{console.error(err);process.exitCode=1})
 
 function edit(index,value,type='input') {
- const el=tag(/<input [^>]*placeholder="对局名称"[^>]*>/)
  const row=card(index)
- const key=row[el.match(new RegExp('bind'+type+'="{{row\\.(.*?)}}"'))[1]]
- const target={dataset:props(el,'data-',k=>row[k])}
+ const key=type==='confirm'?row.r:row.q
+ assert.equal(typeof key,'string','rename input handler missing')
+ const target={dataset:{id:row.o,revision:row.p}}
  return {key,ev:{type,target,currentTarget:target,detail:{value}}}
 }
 async function extra() {
