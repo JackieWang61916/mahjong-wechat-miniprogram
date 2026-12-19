@@ -10,7 +10,7 @@ const vite = await createServer({
 })
 after(() => vite.close())
 const { FAN_NOT_COUNTED_BY, FAN_SHORTCUTS, validateFanSelection } = await vite.ssrLoadModule('/src/core/fan-validation.ts')
-const { FAN_OPTIONS } = await vite.ssrLoadModule('/src/core/fans.ts')
+const { ROOM_FAN_OPTIONS } = await vite.ssrLoadModule('/src/core/room-fans.ts')
 
 test('番种组合自动去重并计算最低建议番数', () => {
   const result = validateFanSelection([59, 59, 60], 8)
@@ -49,20 +49,35 @@ test('常用快捷组合使用同一套番种 ID', () => {
   assert.equal(validateFanSelection(FAN_SHORTCUTS[0].fanIds, 8).ok, true)
 })
 
+test('补充细则新增14个番种和杠类、暗刻类计数上限', () => {
+  assert.deepEqual(ROOM_FAN_OPTIONS.filter(({ id }) => id >= 69).map(({ id }) => id).sort((a, b) => a - b),
+    Array.from({ length: 14 }, (_, index) => index + 69))
+  assert.equal(ROOM_FAN_OPTIONS.find(({ id }) => id === 82).name, '明暗杠')
+  const kongs = validateFanSelection([5, 17, 53, 57, 62, 74, 82], 88)
+  assert.equal(kongs.effectiveIds.length, 1)
+  assert.ok(kongs.warnings.some(({ code }) => code === 'group-cap'))
+  const waits = validateFanSelection([77, 78, 79], 8)
+  assert.equal(waits.effectiveIds.length, 1)
+  const sequence = validateFanSelection([14, 69, 70, 71, 72], 48)
+  assert.deepEqual(sequence.effectiveIds, [14])
+  const green = validateFanSelection([3, 50], 88)
+  assert.deepEqual(green.effectiveIds, [3])
+})
+
 test('68 个应用番种与官方不计番映射逐项覆盖', () => {
-  assert.equal(FAN_OPTIONS.length, 68)
-  assert.deepEqual(FAN_OPTIONS.map(({ id }) => id), Array.from({ length: 68 }, (_, index) => index + 1))
+  assert.equal(ROOM_FAN_OPTIONS.length, 82)
+  assert.deepEqual(ROOM_FAN_OPTIONS.map(({ id }) => id).sort((a, b) => a - b), Array.from({ length: 82 }, (_, index) => index + 1))
   const expected = {
-    1: [38, 48, 65, 66], 2: [54, 67], 4: [22, 59], 6: [22, 59], 7: [51, 59],
-    8: [48, 55], 9: [38], 10: [54, 67], 11: [48, 55], 13: [19, 22, 60],
-    14: [24, 68], 15: [23, 48], 18: [48, 55], 19: [59], 20: [51, 59],
-    21: [48, 61], 23: [24], 26: [61], 29: [60], 31: [61],
-    34: [51, 59], 47: [58], 54: [67],
+    1: [38, 48, 65, 66, 73], 2: [54, 67], 3: [50], 4: [22, 56, 59], 6: [22, 56, 59], 7: [51, 56, 59],
+    8: [48, 55, 63, 73], 9: [38, 73], 10: [54, 67], 11: [48, 55, 73], 12: [56],
+    13: [19, 22, 60], 14: [24, 68, 69, 70, 71, 72], 15: [23, 48], 16: [69, 70, 71, 72],
+    18: [48, 55, 73], 19: [56, 59], 20: [51, 56, 59], 21: [48, 61], 23: [24], 26: [61],
+    29: [60], 31: [61], 34: [51, 56, 59], 40: [75], 47: [58], 53: [64], 54: [67],
   }
   assert.deepEqual(FAN_NOT_COUNTED_BY, expected)
   for (const [parentText, children] of Object.entries(expected)) {
     const parent = Number(parentText)
-    const parentFan = Math.max(8, FAN_OPTIONS.find(({ id }) => id === parent).fan)
+    const parentFan = Math.max(8, ROOM_FAN_OPTIONS.find(({ id }) => id === parent).fan)
     for (const child of children) {
       const result = validateFanSelection([parent, child], parentFan)
       assert.equal(result.ok, true, `${parent}/${child}`)

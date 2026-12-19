@@ -2,11 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShareAppMessage, onUnload } from '@dcloudio/uni-app'
 import {
-  FAN_GROUPS, MIN_FAN, ROUND_COUNT, WINDS, chaseTable, emptyRound, fanName, formatTimestamp, playerIndexes,
+  MIN_FAN, ROUND_COUNT, WINDS, chaseTable, emptyRound, fanName, formatTimestamp, playerIndexes,
   roundChanges, roundLabels, scoreSummary, toggleRoundFan,
   type RoundRecord,
 } from '../../core/matches'
 import { validateFanSelection } from '../../core/fan-validation'
+import { ROOM_FAN_GROUPS } from '../../core/room-fans'
 import ScoreboardNav from './ScoreboardNav.vue'
 import { hideKeyboard } from '../../adapters/feedback'
 import { useLanguage } from '../../adapters/language'
@@ -420,7 +421,7 @@ function toRooms() {
           </button>
         </view>
         <scroll-view class="fan-table" scroll-y>
-          <view v-for="group in FAN_GROUPS" :key="group.fan" class="fan-group">
+          <view v-for="group in ROOM_FAN_GROUPS" :key="group.fan" class="fan-group">
             <text class="fan-group-label">{{ group.fan }}{{ tr('番', ' fan') }}</text>
             <view class="fan-group-grid">
               <button v-for="fan in group.items" :key="fan.id" class="fan-option"

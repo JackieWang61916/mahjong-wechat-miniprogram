@@ -1,8 +1,8 @@
-import { FAN_OPTIONS } from './fans'
+import { ROOM_FAN_OPTIONS } from './room-fans'
 
 export const MINIMUM_FAN = 8
 
-type FanOption = (typeof FAN_OPTIONS)[number]
+type FanOption = (typeof ROOM_FAN_OPTIONS)[number]
 export type FanValidationIssue = {
   code: string
   message: string
@@ -29,32 +29,47 @@ export const FAN_SHORTCUTS = [
 // The right-hand fan is ignored in the sum when the left-hand fan is selected.
 // The table stores labels only, so it cannot decide tile decomposition rules.
 export const FAN_NOT_COUNTED_BY: Readonly<Record<number, readonly number[]>> = {
-  1: [38, 48, 65, 66], // 大四喜
+  1: [38, 48, 65, 66, 73], // 大四喜
   2: [54, 67], // 大三元
-  4: [22, 59], // 九莲宝灯
-  6: [22, 59], // 连七对
-  7: [51, 59], // 十三幺
-  8: [48, 55], // 清幺九
-  9: [38], // 小四喜
+  3: [50], // 绿一色按2025补充细则不计混一色
+  4: [22, 56, 59], // 九莲宝灯
+  6: [22, 56, 59], // 连七对
+  7: [51, 56, 59], // 十三幺
+  8: [48, 55, 63, 73], // 清幺九
+  9: [38, 73], // 小四喜
   10: [54, 67], // 小三元
-  11: [48, 55], // 字一色
+  11: [48, 55, 73], // 字一色
+  12: [56], // 四暗刻必然门清，自摸只计自摸
   13: [19, 22, 60], // 一色双龙会
-  14: [24, 68], // 一色四同顺
+  14: [24, 68, 69, 70, 71, 72], // 一色四同顺
   15: [23, 48], // 一色四节高
-  18: [48, 55], // 混幺九
-  19: [59], // 七对
-  20: [51, 59], // 七星不靠
+  16: [69, 70, 71, 72], // 一色四步高
+  18: [48, 55, 73], // 混幺九
+  19: [56, 59], // 七对
+  20: [51, 56, 59], // 七星不靠
   21: [48, 61], // 全双刻
   23: [24], // 一色三同顺
   26: [61], // 全中
   29: [60], // 三色双龙会
-  34: [51, 59], // 全不靠
+  34: [51, 56, 59], // 全不靠
   31: [61], // 全带五
+  40: [75], // 推不倒
   47: [58], // 抢杠和
   54: [67], // 双箭刻
+  53: [64], // 双暗杠不计双暗刻
 }
 
-const options = new Map<number, FanOption>(FAN_OPTIONS.map((option) => [option.id, option]))
+export const FAN_MAX_ONE_GROUPS: ReadonlyArray<{ code: string; ids: readonly number[]; message: string }> = [
+  { code: 'kong', ids: [5, 17, 53, 57, 62, 74, 82], message: '杠类番种最多同时计算一项。' },
+  { code: 'concealed-pung', ids: [12, 33, 64], message: '暗刻类番种最多同时计算一项。' },
+  { code: 'wait', ids: [77, 78, 79], message: '边张、坎张、单调将最多同时计算一项。' },
+]
+
+const FOUR_SEQUENCE_PARENTS = [13, 14, 16, 29]
+const THREE_SEQUENCE_PARENTS = [23, 28, 30, 39, 41, 42]
+const GENERAL_SEQUENCE_FANS = [69, 70, 71, 72]
+
+const options = new Map<number, FanOption>(ROOM_FAN_OPTIONS.map((option) => [option.id, option]))
 
 function issue(code: string, message: string, fanIds: number[]): FanValidationIssue {
   return { code, message, fanIds }
@@ -101,6 +116,34 @@ export function validateFanSelection(fanIds: unknown[], declaredFan?: unknown): 
           [left, right],
         ))
       }
+    }
+  }
+
+  for (const group of FAN_MAX_ONE_GROUPS) {
+    const selected = normalizedIds.filter((id) => group.ids.includes(id))
+    if (selected.length <= 1) continue
+    const keep = [...selected].sort((left, right) =>
+      (options.get(right)?.fan ?? 0) - (options.get(left)?.fan ?? 0))[0]
+    for (const ignored of selected.filter((id) => id !== keep)) {
+      ignoredIds.add(ignored)
+      warnings.push(issue('group-cap', `${group.message}「${optionName(ignored)}」本次不重复计分。`, [keep, ignored]))
+    }
+  }
+
+  const fourSequence = FOUR_SEQUENCE_PARENTS.some((id) => seen.has(id))
+  const threeSequence = THREE_SEQUENCE_PARENTS.some((id) => seen.has(id))
+  const selectedGeneral = normalizedIds.filter((id) => GENERAL_SEQUENCE_FANS.includes(id))
+  if (selectedGeneral.length && (fourSequence || threeSequence)) {
+    const keep = fourSequence ? undefined : selectedGeneral[0]
+    for (const ignored of selectedGeneral) {
+      if (ignored === keep) continue
+      ignoredIds.add(ignored)
+      warnings.push(issue(
+        'sequence-cap',
+        fourSequence ? '四顺子番种存在时，一般高、喜相逢、老少副和连六不计。'
+          : '三顺子番种存在时，一般高、喜相逢、老少副和连六最多再计一项。',
+        keep === undefined ? [ignored] : [keep, ignored],
+      ))
     }
   }
 

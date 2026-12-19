@@ -5,10 +5,12 @@ const { createPersonalBackupRepository, createPersonalBackupService, isPersonalB
 const deployment = require('./deployment.cjs')
 const { historyPage } = require('./history.cjs')
 const rules = require('./scoring/matches.js')
+const roomFans = require('./scoring/room-fans.js')
+const roomRules = { ...rules, FAN_OPTIONS: roomFans.ROOM_FAN_OPTIONS }
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database({ throwOnNotFound: false })
-const handleRoom = createRoomService(createCloudRepository(db, deployment.collectionPrefix), rules, { generateRoomCode })
+const handleRoom = createRoomService(createCloudRepository(db, deployment.collectionPrefix), roomRules, { generateRoomCode })
 const handlePersonalBackup = createPersonalBackupService(createPersonalBackupRepository(db, deployment.collectionPrefix), rules)
 
 async function generateRoomCode({ scene, envVersion }) {
