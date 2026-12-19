@@ -13,6 +13,7 @@
     "test:fan": "node --test test/fan-validation.test.mjs test/room-scoring.test.mjs",
     "test:all": "npm run typecheck && npm run test:matches && npm run test:fan && npm run test:rooms",
     "release:gate": "node scripts/release-gate.mjs",
+    "probe:cloud-history": "npm run build:mp-weixin && node scripts/cloud-history-pressure.cjs dist/build/mp-weixin",
     "build:room-cloud": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir cloudfunctions/mahjongRoom/scoring src/core/matches.ts src/core/fan-validation.ts",
     "build:room-cloud:prod": "npm run build:room-cloud && node scripts/build-room-cloud-prod.mjs",
     "verify:room-cloud:prod": "node scripts/verify-room-cloud-prod.mjs",
