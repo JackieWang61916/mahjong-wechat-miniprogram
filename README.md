@@ -18,6 +18,16 @@ npm.cmd run build:mp-weixin
 
 ## 数据
 
+### 本盘处罚
+
+普通计分和多人房间使用同一套录分规则。打开一盘的「计分」，点右上角「本盘处罚」，选择错和、和错牌或诈和，勾选受罚人，按四位选手填写带符号的整数。每格初始为 0，可用「切换正负」。各家独立计分，合计可以不为 0。仅勾选的选手本盘停和，仍可点炮。全填 0 可只记停和。
+
+暂存后可关闭再继续，盘数、累计和排名在确认本盘前保持不变。每名受罚人本盘保留一笔处罚，改判时修改该笔，撤销会同时撤回这笔对应的四家变动。同盘可以处罚多人。每位选手本盘得分等于牌分、手动调整和各笔处罚变动之和。荒庄的牌分为 0。点带白点的盘序可核对明细。
+
+多人房间只有房主能操作。草稿只在当前设备保存，其他成员、个人云备份和房间归档只读取已确认的分数。支持处罚的客户端将四家变动和调整分分开保存。旧版客户端收到的调整分已包含处罚，不能用旧版覆盖带处罚的云端记录。升级时请先更新对应环境的云函数，再更新客户端。
+
+### 多人房间
+
 首页「多人房间」支持四个微信账号入座。房主开局、录分和修正已录盘，其余成员查看已确认的比赛进度。房间计分在「多人房间」中继续和回看。
 
 ### 房间云环境
@@ -27,6 +37,8 @@ npm.cmd run build:mp-weixin
 3. 开发版和体验版使用 `rooms`、`room_operations`、`personal_matches`、`room_archives` 和 `room_profiles`。正式版使用同名的 `prod_` 前缀集合。两套集合均设为仅管理端可读写。房间集合用 `appId`、`memberIds`、`updatedAt`（降序）查房间列表，用 `appId`、`qrInvite.digest` 查房间码；房间和操作集合各建 `expiresAt` 升序索引。个人备份用 `appId`、`ownerOpenId`、`sortKey`（降序）分页，房间归档用 `appId`、`memberIds`、`sortKey`（降序）分页。资料按文档主键读取。 [数据库权限](https://docs.cloudbase.net/database/data-permission)
 4. 运行 `npm.cmd run build:room-cloud` 构建体验版云函数。运行 `npm.cmd run build:room-cloud:prod` 生成正式版部署目录 `cloudfunctions/mahjongRoomProd`，构建读取本机 `project.config.json` 的 AppID。切换到目标环境，右击对应函数目录，选「上传并部署：云端安装依赖」。在两个函数下分别核对 `purgeExpiredRooms` 定时触发器。 [部署及调用微信云函数](https://docs.cloudbase.net/recipes/add-cloud-function-wechat-miniprogram)
 5. 运行 `npm.cmd run build:mp-weixin`。用体验版的四个微信账号检查加入、权限、录分同步及断线恢复。正式版发布后验证正式入口和新建房间，再用原有本地对局检查续局与结算。
+
+当前测试函数使用 Node.js 16.13。函数的 `package.json` 和锁文件将间接依赖 `sax` 固定在 1.6.1。若远程安装依赖后出现 `145 code exit unexpected`，可在函数目录执行 `npm.cmd ci --omit=dev --ignore-scripts`，用对应版本的 Node.js 验证 `require('./index.js')`，再带本地依赖部署并实际调用验证。参见[云开发兼容性公告](https://docs.cloudbase.net/changelog/announcement/sax-2-nodejs16-function-deploy-issue)。
 
 房间参与者的称呼、座次和盘分保存在关联的云环境，房间默认保留 7 天，成员通过云函数访问。房主草稿和未确认请求保存在当前设备的房间专用存储中。
 

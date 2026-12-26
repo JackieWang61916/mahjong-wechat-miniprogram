@@ -387,6 +387,57 @@ test('云函数拒绝低于已选主体番种的番数，避免客户端校验�
   }, 'INVALID')
 })
 
+test('旧客户端收到可直接累加的兼容分数，不能覆盖已含处罚的盘分', async () => {
+  const { legacyResult } = await import('../cloudfunctions/mahjongRoom/compat.cjs')
+  const {call,reject,playing} = fixture()
+  const {roomId,version} = await playing()
+  const draft = { ...rules.emptyRound(),winner:1,discarder:0,fan:8,adjustments:[0,2,0,0],
+    penalties:[{seat:0,kind:'wrongTile',changes:[-40,0,0,0]}] }
+  const saved = await call('host-secret','record',{roomId,expectedVersion:version,index:0,operationId:'current-save',draft})
+  const view = await call('south-secret','get',{roomId})
+  const legacy = legacyResult({ok:true,data:view}).data.snapshot.match.records[0]
+  assert.deepEqual(legacy.adjustments,[-40,2,0,0])
+  assert.equal(legacy.penalties,undefined)
+  assert.deepEqual(view.snapshot.match.records[0].adjustments,[0,2,0,0])
+  const delta = await call('north-secret','get',{roomId,knownVersion:version})
+  assert.deepEqual(legacyResult({ok:true,data:delta}).data.delta.record,legacy)
+  assert.deepEqual(legacyResult({ok:true,data:{items:[saved]}}).data.items[0].match.records[0],legacy)
+  await reject('host-secret','record',{roomId,expectedVersion:saved.version,index:0,operationId:'old-save',draft:legacy,legacyClient:true},'INVALID')
+})
+
+test('四人同步手填处罚，重试不重复扣分，校验越权、停和、改判和荒庄归档', async () => {
+  const { call, reject, playing } = fixture()
+  const { roomId, version } = await playing()
+  const penalty = { seat:0, kind:'underMin', changes:[-30,10,10,10] }
+  const draft = { ...rules.emptyRound(), winner:1, discarder:1, fan:8, penalties:[penalty] }
+  const request = { roomId,index:0,expectedVersion:version,operationId:'penalty-record-1',draft }
+  await reject('south-secret','record',request,'FORBIDDEN')
+  for (const penalties of [[{...penalty,seat:1}],[{...penalty,seat:4}],[penalty,penalty],[{...penalty,kind:'other'}],
+    [{...penalty,changes:[-30,10,10]}],[{...penalty,changes:[0.5,0,0,0]}],[{...penalty,changes:[0,0,0,1000001]}],
+    [{...penalty,changes:['-30',10,10,10]}],null,{}]) {
+    await reject('host-secret','record',{...request,draft:{...draft,penalties}},'INVALID')
+  }
+  const saved = await call('host-secret','record',request)
+  assert.equal(saved.version,version+1)
+  assert.deepEqual(await call('host-secret','record',request),saved)
+  await reject('host-secret','record',{...request,draft:{...draft,penalties:[]}},'INVALID')
+  for (const user of ['host-secret','south-secret','west-secret','north-secret']) {
+    const {delta} = await call(user,'get',{roomId,knownVersion:version})
+    assert.deepEqual(delta.record.penalties,[penalty])
+    assert.deepEqual(rules.roundChanges(delta.record),[-46,58,-6,-6])
+    assert.deepEqual((await call(user,'get',{roomId})).snapshot.match.records,[delta.record])
+  }
+  const edited = await call('host-secret','record',{...request,expectedVersion:saved.version,operationId:'penalty-edit',
+    draft:{...draft,discarder:0,penalties:[{...penalty,changes:[-40,0,0,0]}]}})
+  assert.deepEqual(rules.roundChanges(edited.match.records[0]),[-56,32,-8,-8])
+  const drawn = await call('host-secret','record',{...request,expectedVersion:edited.version,index:1,operationId:'penalty-draw',
+    draft:{...rules.emptyRound(), draw:true,adjustments:[3,0,0,0],penalties:[penalty,{seat:2,kind:'notReady',changes:[0,0,-80,0]}]}})
+  await call('host-secret','finish',{roomId,expectedVersion:drawn.version,operationId:'penalty-end'})
+  const [archive] = await call('north-secret','archiveList',{})
+  assert.equal(archive.match.records.length,2)
+  assert.deepEqual(rules.scoreSummary(archive.match.records).totals,[-83,42,-78,2])
+})
+
 test('房主录分后四个成员同步看到同一不计番合计和版本', async () => {
   const { call, playing } = fixture()
   const initial = await playing()

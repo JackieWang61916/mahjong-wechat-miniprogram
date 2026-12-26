@@ -55,8 +55,15 @@ test('同一个云环境中，微信云调用仍按版本调用独立的房间�
   }
   assert.deepEqual(initializations, [{ env: 'shared-rooms', traceUser: false }])
   assert.deepEqual(calls, ['mahjongRoom', 'mahjongRoom', 'mahjongRoomProd'].map((name) => ({
-    name, data: { action: 'list' }, config: { env: 'shared-rooms' },
+    name, data: { action: 'list', penaltyVersion: 1 }, config: { env: 'shared-rooms' },
   })))
+  version = 'trial'
+  const draft = { winner: -1, discarder: -1, fan: 0, fanIds: [], draw: true, adjustments: [0,0,0,0],
+    penalties: [{ seat: 0, kind: 'underMin', changes: [-30,10,10,10] }] }
+  await callRoom('record', { roomId:'r',expectedVersion:1,operationId:'penalty',index:0,draft })
+  await callRoom('backupPersonal', { match: { records: [draft] } })
+  assert.deepEqual(calls.slice(-2).map(x => x.data.action), ['recordWithPenalties','backupWithPenalties'])
+  assert.deepEqual(calls.at(-2).data.draft,draft)
 })
 
 test('迟到的旧版本及其他房间的响应无法回写当前比分', async () => {
@@ -79,9 +86,12 @@ test('连续录分增量可以合并，版本缺口会交给完整快照回退',
     match: { id: 'match', name: 'demo', createdAt: 1, startTime: 2, endTime: 0, names: ['东', '南', '西', '北'], records: [] },
     expiresAt: 1000, updatedAt: 100,
   }
-  const record = { adjustments: [0, 0, 0, 0], fan: 8, winner: 1, discarder: 3, draw: false, fanIds: [] }
+  const record = { adjustments: [0, 0, 0, 0], fan: 8, winner: 1, discarder: 3, draw: false, fanIds: [],
+    penalties: [{seat:3,kind:'wrongTile',changes:[10,10,10,-30]}] }
   const delta = { roomId: 'room', version: 5, updatedAt: 110, expiresAt: 2000, status: 'playing', matchId: 'match', index: 0, record }
   assert.deepEqual(applyRoomScoreDelta(current, delta).match.records, [record])
+  const {scoreSummary}=await vite.ssrLoadModule('/src/core/matches.ts')
+  assert.deepEqual(scoreSummary(applyRoomScoreDelta(current, delta).match.records).totals,[2,42,2,-46])
   assert.equal(applyRoomScoreDelta(current, { ...delta, version: 6 }), null)
 })
 

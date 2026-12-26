@@ -5,6 +5,7 @@ const { createPersonalBackupRepository, createPersonalBackupService, isPersonalB
 const deployment = require('./deployment.cjs')
 const { historyPage } = require('./history.cjs')
 const rules = require('./scoring/matches.js')
+const { legacyResult } = require('./compat.cjs')
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database({ throwOnNotFound: false })
@@ -41,12 +42,15 @@ exports.main = async (event) => {
   }
   try {
     const actor = { appId: wxContext.APPID, openId: wxContext.OPENID }
-    if (event?.action === 'historyPage') return await historyPage(db, deployment.collectionPrefix, event, actor)
-    const handler = isPersonalBackupAction(event?.action) ? handlePersonalBackup : handleRoom
-    const input = deployment.roomCodeVersion && event?.action === 'getRoomCode'
-      ? { ...event, envVersion: deployment.roomCodeVersion }
-      : event
-    return await handler(input, actor)
+    const input = { ...event, legacyClient: event?.penaltyVersion !== 1 }
+    if (input.action === 'recordWithPenalties') input.action = 'record'
+    if (input.action === 'backupWithPenalties') input.action = 'backupPersonal'
+    if (deployment.roomCodeVersion && input.action === 'getRoomCode') input.envVersion = deployment.roomCodeVersion
+    const handler = isPersonalBackupAction(input.action) ? handlePersonalBackup : handleRoom
+    const result = input.action === 'historyPage'
+      ? await historyPage(db, deployment.collectionPrefix, input, actor)
+      : await handler(input, actor)
+    return input.legacyClient ? legacyResult(result) : result
   } catch (error) {
     console.error('Room operation failed', { code: error?.code ?? error?.errCode })
     return { ok: false, code: 'OFFLINE', message: '房间服务暂不可用，请稍后重试' }

@@ -38,7 +38,7 @@ const statusLabels = { waiting: '等候入座', playing: '计分中', finished: 
 const managementActions = {
   leave: { label: '退出房间', confirm: '退出后将释放你的座位，重新加入需要房主发出新邀请。', success: '已退出房间' },
   dissolve: { label: '解散房间', confirm: '解散后，其他选手无法再进入这个房间。', success: '已解散房间' },
-  finish: { label: '结束并保存', confirm: '结束后无法继续录分。已确认的盘分将保存，四位选手都能回看。', success: '对局已结束并保存' },
+  finish: { label: '结束并保存', confirm: '结束后无法继续录分。只保存已确认的盘分，尚未结算的处罚和草稿不会计入。四位选手都能回看。', success: '对局已结束并保存' },
 }
 
 function managementAction(room: RoomListItem): ManagementAction | undefined {

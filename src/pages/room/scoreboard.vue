@@ -8,6 +8,9 @@ import {
 } from '../../core/matches'
 import { fanSelectionConflict, validateFanSelection } from '../../core/fan-validation'
 import ScoreboardNav from './ScoreboardNav.vue'
+import PenaltyEditor from '../../components/PenaltyEditor.vue'
+import PenaltyDetails from '../../components/PenaltyDetails.vue'
+import { applyPenalty, isStopped, penaltyFields, type RoundPenalty } from '../../core/penalties'
 import { confirmFanSelection, hideKeyboard } from '../../adapters/feedback'
 import { useLanguage } from '../../adapters/language'
 import { fanLabel } from '../../core/fan-labels'
@@ -21,6 +24,7 @@ const roomId = ref('')
 const { snapshot, connection, errorMessage, apply, refresh } = useRoom(roomId)
 const draft = ref<RoomScoreDraft | null>(null)
 const editorOpen = ref(false)
+const penaltySeat = ref<number | null>(null)
 const detail = ref<number | null>(null)
 const submitting = ref(false)
 const showChaseModal = ref(false)
@@ -145,6 +149,7 @@ function showDraftOrRefresh() {
 }
 
 function closeScoreEditor() {
+  penaltySeat.value = null
   editorOpen.value = false
   hideKeyboard()
 }
@@ -169,6 +174,7 @@ function openRound(index: number) {
     fields: {
       winner: initial.winner, discarder: initial.discarder, fan: initial.fan || MIN_FAN,
       fanIds: [...initial.fanIds], adjustments: [...initial.adjustments],
+      ...penaltyFields(initial.penalties),
     },
   })
   editorOpen.value = true
@@ -209,9 +215,26 @@ function setFields(patch: Partial<RoomScoreDraft['fields']>) {
 function selectWinner(seat: number) {
   if (!draft.value) return
   const { fields } = draft.value
-  if (fields.winner === seat) return
+  if (fields.winner === seat || isStopped(fields.penalties, seat)) return
   const discarder = fields.discarder === fields.winner || fields.discarder === seat ? -1 : fields.discarder
   selectOutcome('discard', { ...fields, winner: seat, discarder })
+}
+
+function changePenalty(entry?: RoundPenalty, previous = penaltySeat.value ?? -1) {
+  if (!draft.value || !canEditFields.value) return
+  const open = draft.value
+  const fields = applyPenalty(open.fields, previous, entry)
+  const outcome = open.outcome !== 'draw' && fields.winner < 0 ? '' : open.outcome
+  submitError.value = ''
+  if (!setDraft({ ...open, outcome, fields })) {
+    draft.value = open
+    return
+  }
+  penaltySeat.value = null
+}
+
+function showPenaltyDetail(index: number) {
+  if (match.value?.records[index]?.penalties?.length) detail.value = index
 }
 
 function selectDiscarder(seat: number) {
@@ -342,7 +365,8 @@ function toRooms() {
         </view>
 
         <view v-for="(label, row) in displayRounds" :key="label" class="score-row">
-          <text class="round-cell" :class="windClasses[Math.floor(row / 4)]">{{ label }}</text>
+          <text class="round-cell" :class="[windClasses[Math.floor(row / 4)], { 'has-penalty': match.records[row]?.penalties?.length }]"
+            @tap="showPenaltyDetail(row)">{{ label }}</text>
           <template v-for="player in playerIndexes" :key="player">
             <text class="score-value" :class="roundScoreClass(row, player)">{{ scores.roundScores[row]?.[player] ?? '' }}</text>
             <text class="cumulative">{{ scores.cumulativeScores[row]?.[player] ?? '' }}</text>
@@ -389,8 +413,19 @@ function toRooms() {
     <ScoreboardNav @refresh="refresh" />
 
     <view v-if="editorOpen && draft && true" class="modal-mask">
-      <view class="modal-card score-modal">
-        <view class="modal-title">{{ displayRounds[draft.index] }} · {{ tr('计分', 'Score') }}</view>
+      <view v-if="penaltySeat !== null" class="penalty-dialog">
+        <PenaltyEditor :title="displayRounds[draft.index]" :names="match?.names ?? []"
+          :fields="draft.fields" :draw="draft.outcome === 'draw'" :previous-seat="penaltySeat" :disabled="!canEditFields"
+          @save="changePenalty($event)" @cancel="penaltySeat = null" />
+        <text v-if="draftError" class="room-notice penalty-error" aria-live="polite">{{ draftError }}</text>
+      </view>
+      <view v-else class="modal-card score-modal" :class="{ 'with-penalty': draft.fields.penalties?.length }">
+        <view class="modal-title penalty-header">
+          <text>{{ displayRounds[draft.index] }} · {{ tr('计分', 'Score') }}</text>
+          <button class="penalty-open" :disabled="!canEditFields || draft.fields.penalties?.length === 4" @tap="penaltySeat = -1">
+            {{ draft.fields.penalties?.length ? tr('＋ 添加处罚', '+ Penalty') : tr('本盘处罚', 'Penalty') }}
+          </button>
+        </view>
         <view class="fan-control">
           <button v-for="delta in [-10, -5, -1]" :key="delta" class="step-button" :disabled="!canEditFields || draft.outcome === 'draw'" @tap="adjustFan(delta)">{{ delta }}</button>
           <input :value="String(draft.fields.fan)" @input="setFields({ fan: inputValue($event) })" class="fan-input" type="number" :disabled="!canEditFields || draft.outcome === 'draw'" />
@@ -402,31 +437,34 @@ function toRooms() {
         <view class="player-grid">
           <view v-for="(name, index) in match?.names ?? []" :key="index" class="form-player">
             <text class="player-name">{{ name || windLabels[index] }}</text>
-            <button v-if="draft.outcome !== 'draw'" :disabled="!canEditFields" class="player-choice winner-choice" :class="{ selected: draft.fields.winner === index }" @tap="selectWinner(index)">
+            <button v-if="draft.outcome !== 'draw' && isStopped(draft.fields.penalties, index)" class="player-choice stopped" :disabled="!canEditFields" @tap="penaltySeat = index">{{ tr('停和', 'Stopped') }}</button>
+            <button v-else-if="draft.outcome !== 'draw'" :id="'winner-' + index" :disabled="!canEditFields" class="player-choice winner-choice" :class="{ selected: draft.fields.winner === index }" @tap="selectWinner(index)">
               <text class="choice-mark">{{ draft.fields.winner === index ? '✓' : '' }}</text>{{ tr('和牌', 'Win') }}
             </button>
-            <button v-if="draft.outcome !== 'draw'" :disabled="!canEditFields" class="player-choice discarder-choice" :class="{ selected: draft.fields.discarder === index }" @tap="selectDiscarder(index)">
+            <button v-if="draft.outcome !== 'draw'" :id="'from-' + index" :disabled="!canEditFields" class="player-choice discarder-choice" :class="{ selected: draft.fields.discarder === index }" @tap="selectDiscarder(index)">
               <text class="choice-mark">{{ draft.fields.discarder === index ? '✓' : '' }}</text>{{ draft.fields.winner === index && draft.fields.discarder === index ? tr('自摸', 'Self-draw') : tr('点炮', 'Deal-in') }}
             </button>
             <label class="adjust-label">{{ tr('调整', 'Adj.') }}<input :value="String(draft.fields.adjustments[index])" :disabled="!canEditFields" @input="setAdjustment(index, inputValue($event))" class="adjust-input" type="number" /></label>
           </view>
         </view>
-        <view v-if="draft.outcome === 'draw'" class="draw-hint">{{ tr('荒庄本盘不产生和牌分，仍可记录四家的调整分。', 'No winning points for a draw. You can still enter adjustments.') }}</view>
+        <view v-if="draft.outcome === 'draw'" class="draw-hint">{{ tr('荒庄不产生和牌分，调整分和处罚仍计入本盘。', 'Draws still include adjustments and penalties.') }}</view>
+        <PenaltyDetails v-if="draft.fields.penalties?.length" :names="match?.names ?? []" :entries="draft.fields.penalties"
+          editable :disabled="!canEditFields" @edit="penaltySeat = $event" @remove="changePenalty(undefined, $event)" />
 
-        <view class="fan-heading"><text>{{ tr('标记番种', 'Fan patterns') }}</text><text>{{ tr(`已选 ${draft.fields.fanIds.length} 项`, `${draft.fields.fanIds.length} selected`) }}</text></view>
-        <view v-if="fanValidationNotice" class="fan-validation" aria-live="polite">
+        <view v-if="draft.outcome !== 'draw'" class="fan-heading"><text>{{ tr('标记番种', 'Fan patterns') }}</text><text>{{ tr(`已选 ${draft.fields.fanIds.length} 项`, `${draft.fields.fanIds.length} selected`) }}</text></view>
+        <view v-if="draft.outcome !== 'draw' && fanValidationNotice" class="fan-validation" aria-live="polite">
           <text class="room-notice">{{ fanValidationNotice }}</text>
           <button v-if="canApplyFanSuggestion" class="ghost-button fan-suggestion" @tap="applyFanSuggestion">
             {{ tr(`采用建议 ${fanValidation.suggestedFan} 番`, `Use ${fanValidation.suggestedFan} fan`) }}
           </button>
         </view>
-        <scroll-view class="fan-table" scroll-y>
+        <scroll-view v-if="draft.outcome !== 'draw'" class="fan-table" scroll-y>
           <view v-for="group in FAN_GROUPS" :key="group.fan" class="fan-group">
             <text class="fan-group-label">{{ group.fan }}{{ tr('番', ' fan') }}</text>
             <view class="fan-group-grid">
               <button v-for="fan in group.items" :key="fan.id" class="fan-option"
                 :class="['fan-length-' + fan.name.length, { selected: draft.fields.fanIds.includes(fan.id) }]"
-                :disabled="!canEditFields || draft.outcome === 'draw'" @tap="pickFan(fan.id)">
+                :disabled="!canEditFields" @tap="pickFan(fan.id)">
                 {{ fanLabel(fan.name, language) }}
               </button>
             </view>
@@ -451,10 +489,11 @@ function toRooms() {
     </view>
 
     <view v-if="detail !== null && activeDetail && true" class="modal-mask">
-      <view class="modal-card small-modal">
+      <view class="modal-card" :class="activeDetail.penalties?.length ? 'score-modal' : 'small-modal'">
         <view class="modal-title">{{ displayRounds[detail] }} · {{ activeDetail.draw ? tr('荒庄', 'Draw') : fanName(activeDetail) }}</view>
         <text v-if="!activeDetail.draw">{{ activeDetail.fan }}{{ tr('番', ' fan') }} · {{ match?.names[activeDetail.winner] }}</text>
-        <view class="room-round-preview">
+        <PenaltyDetails v-if="activeDetail.penalties?.length" :names="match?.names ?? []" :entries="activeDetail.penalties" :record="activeDetail" />
+        <view v-else class="room-round-preview">
           <text v-for="(points, seat) in scores.roundScores[detail]" :key="seat">{{ windLabels[seat] }} {{ points > 0 ? '+' + points : points }}</text>
         </view>
         <view class="modal-actions"><button class="primary-button" @tap="detail = null">{{ tr('关闭', 'Close') }}</button></view>
@@ -478,6 +517,7 @@ function toRooms() {
 </template>
 
 <style scoped src="../scoreboard/fan-remarks.css"></style>
+<style scoped src="../scoreboard/penalty-layout.css"></style>
 <style scoped>
 .score-page {
   box-sizing: border-box;
@@ -624,6 +664,7 @@ function toRooms() {
 .info-dark .info-status { color: inherit; }
 .room-empty-state { display: grid; gap: 12px; margin: 32px auto; max-width: 320px; text-align: center; }
 .room-notice { display: block; margin-top: 6px; color: #81561e; font-size: 12px; }
+.penalty-error { padding: 5px; background: #fff; }
 .room-round-preview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); text-align: center; gap: 4px; margin: 10px 0; font-weight: 700; }
 .fan-validation { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .fan-validation .room-notice { flex: 1 1 100%; margin: 0; }

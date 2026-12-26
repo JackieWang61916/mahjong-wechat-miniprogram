@@ -98,14 +98,19 @@ function checkedDraft(value, rules, validFanIds) {
   )
   if (draw) {
     requireRoomCondition(fan === 0 && winner === -1 && discarder === -1 && fanIds.length === 0,
-      'INVALID', '荒庄仅记录调整分')
+      'INVALID', '荒庄仅记录调整分和处罚')
   } else {
     requireRoomCondition(validSeat(winner) && validSeat(discarder), 'INVALID', '请选择和牌者和点炮者')
     requireRoomCondition(validScore(fan) && fan >= rules.MIN_FAN, 'INVALID', '请输入有效番数')
     const validation = validateFanSelection(fanIds, fan)
     requireRoomCondition(validation.errors.length === 0, 'INVALID', validation.errors[0]?.message ?? '番种组合无效')
   }
-  return { adjustments: [...adjustments], fan, winner, discarder, draw, fanIds: [...fanIds] }
+  try {
+    return { adjustments: [...adjustments], fan, winner, discarder, draw, fanIds: [...fanIds],
+      ...rules.penaltyFields(value.penalties, winner) }
+  } catch (error) {
+    throw new RoomError('INVALID', error.message)
+  }
 }
 
 function getMemberSeat(room, openId) {
@@ -325,6 +330,8 @@ function createRoomService(repository, rules, { now = Date.now, makeToken = () =
     } else {
       requireRoomCondition(room.match && !room.match.endTime, 'INVALID', '当前对局不能提交盘分')
       requireRoomCondition(index <= room.match.records.length, 'INVALID', '请按盘序计分')
+      requireRoomCondition(!event.legacyClient || !room.match.records[index]?.penalties?.length,
+        'INVALID', '本盘含处罚，请更新小程序后再修改')
       room.match = rules.recordRound(room.match, index, draft, time)
     }
     if (action === 'record' && room.match && !room.match.endTime) {

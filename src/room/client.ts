@@ -66,7 +66,13 @@ export async function callRoom<Action extends keyof RoomActions>(
       wx.cloud.init({ env, traceUser: false })
       initializedEnvironment = env
     }
-    response = await wx.cloud.callFunction({ name: functionName, data: { action, ...input }, config: { env } })
+    // 含处罚的写入用独立动作名，让尚未升级的云函数明确拒绝，避免静默丢失四家分差。
+    const wireAction = action === 'record' && 'draft' in input && input.draft.penalties?.length ? 'recordWithPenalties'
+      : action === 'backupPersonal' && 'match' in input && input.match.records.some(row => row.penalties?.length) ? 'backupWithPenalties'
+      : action
+    response = await wx.cloud.callFunction({
+      name: functionName, data: { ...input, action: wireAction, penaltyVersion: 1 }, config: { env },
+    })
   } catch {
     throw new RoomError('OFFLINE', '暂未收到房间服务响应，请检查网络后重试。')
   }

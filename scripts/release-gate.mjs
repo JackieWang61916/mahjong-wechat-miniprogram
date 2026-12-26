@@ -10,7 +10,8 @@ const wechatide = process.env.WECHATIDE_COMMAND
   || (process.platform === 'win32' && existsSync('F:\\微信web开发者工具\\wechatide.cmd')
     ? 'F:\\微信web开发者工具\\wechatide.cmd' : 'wechatide')
 const originalScoreboard = 'src/pages/scoreboard/index.vue'
-const frozenScoreboardSha256 = '6A79F24BB4B79D71424DB95A504811945BFE38E0A0092DC86C8FDA7A03BC9AE1'
+// 四人手填处罚版本。按 Git 的 LF 文本校验，Windows 换行不改变校验结果。
+const frozenScoreboardSha256 = '3D67C30D7B2B5633198A4F06C998795507874A6850DBF4A22F7F777E039121BD'
 
 function run(label, command, args) {
   process.stdout.write(`\n[release-gate] ${label}\n`)
@@ -18,7 +19,7 @@ function run(label, command, args) {
 }
 
 function hash(file) {
-  return createHash('sha256').update(readFileSync(join(root, file))).digest('hex').toUpperCase()
+  return createHash('sha256').update(readFileSync(join(root, file), 'utf8').replace(/\r\n/g, '\n')).digest('hex').toUpperCase()
 }
 
 const steps = [

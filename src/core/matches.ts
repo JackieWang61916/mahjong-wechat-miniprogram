@@ -1,4 +1,6 @@
 import { FAN_OPTIONS } from './fans'
+import { penaltyFields, penaltyTotals, type RoundPenalty } from './penalties'
+export { penaltyFields } from './penalties'
 export { FAN_OPTIONS, FAN_GROUPS } from './fans'
 
 export const WINDS = ['东', '南', '西', '北']
@@ -11,6 +13,7 @@ export const roundLabels = Array.from({ length: ROUND_COUNT }, (_, index) =>
 
 export type RoundRecord = {
   adjustments: number[]
+  penalties?: RoundPenalty[]
   fan: number
   winner: number
   discarder: number
@@ -26,6 +29,8 @@ export type MatchRecord = {
   endTime: number
   names: string[]
   records: RoundRecord[]
+  // 只随本机存档保存。未结算盘不参加计分，也不进入云备份。
+  penaltyDraft?: { index: number; round: RoundRecord }
 }
 
 export function emptyRound(): RoundRecord {
@@ -33,7 +38,7 @@ export function emptyRound(): RoundRecord {
 }
 
 export function cloneRecord(record: RoundRecord): RoundRecord {
-  return { ...record, adjustments: [...record.adjustments], fanIds: [...record.fanIds] }
+  return { ...record, adjustments: [...record.adjustments], fanIds: [...record.fanIds], ...penaltyFields(record.penalties) }
 }
 
 function beijingDateTime(timestamp: number) {
@@ -95,6 +100,18 @@ function adjustments(values: unknown): number[] {
   return playerIndexes.map((index) => Array.isArray(values) ? finiteNumber(values[index]) : 0)
 }
 
+export function clearPenaltyDraft(match: MatchRecord): MatchRecord {
+  const { penaltyDraft: _draft, ...confirmed } = match
+  return confirmed
+}
+
+export function stagePenaltyDraft(match: MatchRecord, index: number, round: RoundRecord): MatchRecord {
+  if (!match.startTime || match.endTime || !Number.isInteger(index) || index < 0 ||
+      index > match.records.length || index >= ROUND_COUNT) throw new Error('当前盘不能暂存处罚')
+  if (match.penaltyDraft && match.penaltyDraft.index !== index) throw new Error('请先处理已暂存的盘分')
+  return { ...match, penaltyDraft: { index, round: cloneRecord(round) } }
+}
+
 export function recordRound(match: MatchRecord, index: number, draft: RoundRecord, now: number): MatchRecord {
   if (!match.startTime || match.endTime) throw new Error('请在进行中的对局里计分')
   if (!Number.isInteger(index) || index < 0 || index >= ROUND_COUNT || index > match.records.length) {
@@ -110,23 +127,24 @@ export function recordRound(match: MatchRecord, index: number, draft: RoundRecor
     discarder: draft.draw ? -1 : draft.discarder,
     draw: draft.draw,
     fanIds: [...draft.fanIds],
+    ...penaltyFields(draft.penalties, draft.draw ? -1 : draft.winner),
   }
   const records = [...match.records]
   records[index] = record
-  return { ...match, records, endTime: index === ROUND_COUNT - 1 ? now : match.endTime }
+  if (match.penaltyDraft && match.penaltyDraft.index !== index) throw new Error('请先处理已暂存的盘分')
+  return { ...clearPenaltyDraft(match), records, endTime: index === ROUND_COUNT - 1 ? now : match.endTime }
 }
 
 export function resetMatchScores(match: MatchRecord): MatchRecord {
-  return { ...match, records: [], endTime: 0 }
+  return { ...clearPenaltyDraft(match), records: [], endTime: 0 }
 }
 
 export function undoLastRound(match: MatchRecord): MatchRecord {
   if (!match.records.length) return match
-  return { ...match, records: match.records.slice(0, -1), endTime: 0 }
+  return { ...clearPenaltyDraft(match), records: match.records.slice(0, -1), endTime: 0 }
 }
 
-export function roundChanges(record: RoundRecord): number[] {
-  const adjusted = adjustments(record.adjustments)
+function applyHandScore(record: RoundRecord, adjusted: number[]): number[] {
   if (record.draw || record.fan <= 0) return adjusted
   const fan = Math.max(MIN_FAN, finiteNumber(record.fan))
   const selfDraw = record.winner === record.discarder
@@ -135,6 +153,18 @@ export function roundChanges(record: RoundRecord): number[] {
     if (selfDraw || index === record.discarder) return value - fan - 8
     return value - 8
   })
+}
+
+export function roundBreakdown(record: RoundRecord) {
+  const base = applyHandScore(record, [0, 0, 0, 0])
+  const manual = adjustments(record.adjustments)
+  const penalties = penaltyTotals(record.penalties)
+  return { base, adjustments: manual, penalties, net: base.map((n, i) => n + manual[i] + penalties[i]) }
+}
+
+export function roundChanges(record: RoundRecord): number[] {
+  if (record.penalties?.length) return roundBreakdown(record).net
+  return applyHandScore(record, adjustments(record.adjustments))
 }
 
 export function scoreSummary(records: RoundRecord[]) {
@@ -184,18 +214,29 @@ export function readMatchRecord(value: unknown, fallbackId: string): MatchRecord
   const createdAt = finiteNumber(saved.createdAt)
   const id = typeof saved.id === 'string' && saved.id ? saved.id : fallbackId
   const names = Array.isArray(saved.names) ? saved.names : []
-  const records = Array.isArray(saved.records) ? saved.records.map((row) => {
+  const readRound = (row: RoundRecord) => {
     const record = row && typeof row === 'object' ? row : emptyRound()
     return {
       ...record, adjustments: adjustments(record.adjustments), fan: finiteNumber(record.fan),
       winner: finiteNumber(record.winner, -1), discarder: finiteNumber(record.discarder, -1),
       draw: record.draw === true, fanIds: Array.isArray(record.fanIds) ? [...record.fanIds] : [],
+      ...penaltyFields(record.penalties, record.draw ? -1 : record.winner),
     }
-  }) : []
-  return {
+  }
+  const records = Array.isArray(saved.records) ? saved.records.map(readRound) : []
+  const match = {
     ...saved, id, createdAt, name: typeof saved.name === 'string' ? saved.name : formatTimestamp(createdAt),
     startTime: finiteNumber(saved.startTime), endTime: finiteNumber(saved.endTime),
     names: playerIndexes.map((index) => typeof names[index] === 'string' ? names[index] : ''),
     records,
   }
+  const draft = saved.penaltyDraft
+  if (draft) {
+    delete match.penaltyDraft
+    if (draft.round && match.startTime && !match.endTime && Number.isInteger(draft.index) &&
+        draft.index >= 0 && draft.index <= records.length && draft.index < ROUND_COUNT) {
+      match.penaltyDraft = { index: draft.index, round: readRound(draft.round) }
+    }
+  }
+  return match
 }

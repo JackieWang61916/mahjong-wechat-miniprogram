@@ -3,11 +3,12 @@ import { computed, ref, shallowRef, triggerRef, watch, type ShallowRef } from 'v
 import { onHide, onPageScroll, onReachBottom, onShow, onUnload } from '@dcloudio/uni-app'
 import { showMessage } from '../../adapters/feedback'
 import { emptyMatch, loadMatches, updateMatch } from '../../adapters/storage'
-import { formatTimestamp, roundLabels, scoreSummary, WINDS, type MatchRecord } from '../../core/matches'
+import { clearPenaltyDraft, formatTimestamp, roundLabels, scoreSummary, WINDS, type MatchRecord } from '../../core/matches'
 import { callRoom, getRoomMessage, RoomError } from '../../room/client'
 import type { ArchiveSummary, PersonalMatchBackup, RoomActions } from '../../room/types'
 import { roomPagePath } from './page-path'
 import { adjustHistoryScrollAfterRemoval, projectHistoryWindow } from './history-window'
+import { penaltyLabel, signedPoints } from '../../components/penalty-labels'
 
 type HistoryPage = RoomActions['historyPage']['output']
 type MatchInfo = Omit<ArchiveSummary['match'], 'roundCount'>
@@ -83,12 +84,15 @@ function measureWindowRows() {
         const rows = active.value === 'personal' ? personalRenderRows.value : archiveRenderRows.value
         const target = active.value === 'personal' ? personalHeights : archiveHeights
         if (!Array.isArray(rects)) return
-        const next = new Map(target.value)
+        let next: Map<number, number> | undefined
         rects.forEach((rect, index) => {
           const row = rows[index]
-          if (row && rect?.height) next.set(row.index, rect.height)
+          if (row && rect?.height && target.value.get(row.index) !== rect.height) {
+            next ??= new Map(target.value)
+            next.set(row.index, rect.height)
+          }
         })
-        target.value = next
+        if (next) target.value = next
       }).exec()
     } catch {}
   }, 0)
@@ -107,7 +111,7 @@ onPageScroll(({ scrollTop }) => {
   if (active.value === 'archive' && archiveWindowActive.value) archiveScrollTop.value = current
   measureWindowRows()
 })
-watch([personalRenderRows, archiveRenderRows], measureWindowRows)
+watch([personalRenderRows, archiveRenderRows, expanded], measureWindowRows)
 
 onReachBottom(() => {
   const items = active.value === 'personal' ? personal.value : archives.value
@@ -117,7 +121,13 @@ onReachBottom(() => {
 const detail = computed(() => {
   if (!expanded.value) return
   const match = personal.value.find((item) => item.match.id === expanded.value)?.match
-  return match ? { match, scores: scoreSummary(match.records) } : undefined
+  if (!match) return
+  const penalties = match.records.flatMap((record, index) =>
+    (record.penalties ?? []).map(p => ({
+      title: roundLabels[index] + ' · ' + match.names[p.seat] + ' · ' + penaltyLabel(p.kind),
+      changes: p.changes.map(signedPoints),
+    })))
+  return { match, scores: scoreSummary(match.records), penalties }
 })
 
 onShow(() => {
@@ -138,6 +148,7 @@ function invalidateView() {
 
 function leaveView() {
   visible = false
+  clearTimeout(windowMeasureTimer)
   invalidateView()
   cancelRename()
 }
@@ -342,6 +353,7 @@ function card(match: MatchRecord | ArchiveSummary['match']) {
 }
 
 async function backupToCloud(match: MatchRecord, generation: number) {
+  match = clearPenaltyDraft(match)
   try {
     return await callRoom('backupPersonal', { match })
   } catch (error) {
@@ -610,7 +622,8 @@ async function hideArchive(roomId: string) {
 function matchContent(match: MatchRecord) {
   return JSON.stringify([
     match.name, match.createdAt, match.startTime, match.endTime, match.names,
-    match.records.map((row) => [row.adjustments, row.fan, row.winner, row.discarder, row.draw, row.fanIds]),
+    match.records.map((row) => [row.adjustments, row.fan, row.winner, row.discarder, row.draw, row.fanIds,
+      (row.penalties ?? []).map(p => [p.seat, p.kind, p.changes])]),
   ])
 }
 
@@ -761,6 +774,12 @@ async function restoreMatch(match: MatchRecord) {
               <text>合计</text>
               <text v-for="(score, seat) in detail.scores.totals" :key="seat">{{ score }}</text>
             </view>
+            <view v-for="(penalty, itemIndex) in detail.penalties" :key="itemIndex" class="history-penalty">
+              <text>{{ penalty.title }} · 已计入盘分</text>
+              <view class="history-score-row">
+                <text>处罚</text><text v-for="(n, seat) in penalty.changes" :key="seat">{{ n }}</text>
+              </view>
+            </view>
           </view>
         </view>
         </template>
@@ -822,4 +841,5 @@ async function restoreMatch(match: MatchRecord) {
 .history-score-row:last-child { border-bottom: 0; }
 .history-score-row > text { min-width: 0; padding: 10rpx 2rpx; overflow-wrap: anywhere; }
 .history-score-head { background: var(--ui-surface); font-weight: 700; }
+.history-penalty { background: #fdf5f3; color: #a63830; font-size: 22rpx; padding-top: 10rpx; text-align: center; overflow-wrap: anywhere; }
 </style>

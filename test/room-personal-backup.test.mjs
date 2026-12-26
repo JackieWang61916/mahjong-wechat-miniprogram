@@ -40,6 +40,27 @@ const newMatch = (id = 'match-1') => ({
   names: ['东', '南', '西', '北'], records: [],
 })
 
+test('个人备份只含已结算处罚，四项改动、零分停和和改判均可回读', async () => {
+  const { send } = fixture()
+  const penalty = { seat: 2, kind: 'wrongTile', changes: [10,10,-30,10] }
+  const round = { ...rules.emptyRound(), fan: 8, winner: 0, discarder: 2, penalties: [penalty] }
+  const match = { ...newMatch(), startTime: 2, records: [round], penaltyDraft: { index: 1, round } }
+  const save = async (penalties, expectedVersion) => send('backupPersonal', {
+    match: { ...match, records: [{ ...round, penalties }] }, expectedVersion,
+  })
+  const first = await save([penalty])
+  assert.deepEqual(first.data.match.records,[round])
+  assert.equal('penaltyDraft' in first.data.match,false)
+  assert.equal((await save([{ ...penalty,seat:0 }],1)).code,'INVALID')
+  assert.equal((await save([{ ...penalty,changes:[-30] }],1)).code,'INVALID')
+  assert.equal((await save([{ ...penalty,kind:'underMin' }])).code,'CONFLICT')
+  const changed = await save([{ ...penalty,changes:[0,0,0,0] }],1)
+  const read = await send('getPersonal', { matchId: match.id })
+  assert.deepEqual(read,changed)
+  assert.equal(read.data.version,2)
+  assert.deepEqual(read.data.match.records[0].penalties[0].changes,[0,0,0,0])
+})
+
 test('个人备份仅当前小程序身份可读取，重复发送相同内容不产生新记录', async () => {
   const { send, items } = fixture()
   const match = newMatch()

@@ -1,0 +1,11 @@
+.penalty-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.penalty-header > .penalty-open { flex: none; min-height: 34px; padding: 4px 8px; font-size: 13px; font-weight: 600; border: 1px solid #666; border-radius: 6px; background: #fff; color: #222; line-height: 1.3; margin: 0; }
+.penalty-dialog { display: block; width: 100%; max-width: 440px; min-width: 0; }
+.form-player > .player-choice.stopped { color: #a63830; background: #fdf5f3; font-weight: 650; }
+.score-row > .round-cell.has-penalty { position: relative; }
+.round-cell.has-penalty::after { content: ''; position: absolute; top: 2px; right: 2px; height: 4px; width: 4px; background: #fff; border-radius: 50%; }
+.net-preview { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); text-align: center; font-weight: 700; margin-top: 10px; font-size: 14px; overflow-wrap: anywhere; }
+.penalty-pending { color: #a63830; font-weight: 650; }
+.score-modal.with-penalty .fan-table { height: clamp(100px, calc(90vh - 480px), 38vh); }
+.score-modal.with-penalty .modal-actions { position: sticky; bottom: 0; z-index: 1; padding-top: 6px; background: #fff; }
+.score-modal.with-penalty .room-round-preview { overflow-wrap: anywhere; }

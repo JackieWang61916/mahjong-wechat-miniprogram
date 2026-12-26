@@ -17,6 +17,57 @@ const {
 const { MATCH_STORAGE_KEY, deleteMatch, emptyMatch, loadMatchCount, loadMatches, saveMatches, updateMatch } =
   await vite.ssrLoadModule('/src/adapters/storage.ts')
 
+test('手动处罚与牌分和手调相加，改判重算后续累计，撤销不改原盘', async () => {
+  const { cloneRecord, roundBreakdown } = await vite.ssrLoadModule('/src/core/matches.ts')
+  const game = { ...newMatchRecord('penalty-1', 1), startTime: 2 }
+  const penalty = { seat: 0, kind: 'underMin', changes: [-30, 10, 10, 10] }
+  const round = { ...emptyRound(), winner: 1, discarder: 1, fan: 8, penalties: [penalty] }
+  const first = recordRound(game, 0, round, 3)
+  assert.equal(first.records.length, 1)
+  assert.deepEqual(roundChanges(first.records[0]), [-46, 58, -6, -6])
+  penalty.changes[0] = 123
+  const edit = cloneRecord(first.records[0])
+  edit.penalties[0].changes[1] = 0
+  assert.deepEqual(first.records[0].penalties[0].changes, [-30, 10, 10, 10])
+  const second = recordRound(first, 1, { ...emptyRound(), draw: true, adjustments: [3,0,0,0], penalties: [
+    { seat: 0, kind: 'wrongTile', changes: [-25,5,5,15] },
+    { seat: 2, kind: 'notReady', changes: [11,-5,-63,7] },
+  ] }, 4)
+  assert.deepEqual(roundBreakdown(second.records[1]), {
+    base: [0,0,0,0], adjustments: [3,0,0,0], penalties: [-14,0,-58,22], net: [-11,0,-58,22],
+  })
+  const changed = recordRound(second, 0, { ...edit, penalties: [{seat:0,kind:'wrongTile',changes:[-40,0,0,0]}] }, 5)
+  assert.deepEqual(scoreSummary(changed.records).cumulativeScores, [[-56,48,-16,-16],[-67,48,-74,6]])
+  assert.deepEqual(scoreSummary(changed.records).rankings, ['三','一','四','二'])
+  assert.deepEqual(roundChanges(recordRound(changed, 1, { ...changed.records[1], penalties: changed.records[1].penalties.slice(1) }, 6).records[1]), [14,-5,-63,7])
+  assert.deepEqual(scoreSummary(second.records).totals, [-57,58,-64,16])
+})
+
+test('暂存处罚不会到下一盘，重进能继续，结算、重置和撤销草稿都清除暂存', async t => {
+  const { stagePenaltyDraft, clearPenaltyDraft, readMatchRecord } = await vite.ssrLoadModule('/src/core/matches.ts')
+  let saved = []
+  globalThis.uni = { getStorageSync: () => structuredClone(saved), setStorageSync: (_, rows) => { saved = structuredClone(rows) } }
+  t.after(() => { delete globalThis.uni })
+  const base = { ...newMatchRecord('p-local', 1), startTime: 2 }
+  const draft = { ...emptyRound(), fan: 8, penalties: [{ seat: 0, kind:'underMin', changes:[-40,0,0,0] }] }
+  const staged = stagePenaltyDraft(base, 0, draft)
+  updateMatch(staged)
+  draft.penalties[0].changes[0] = -30
+  const [restored] = loadMatches()
+  assert.equal(restored.records.length, 0)
+  assert.deepEqual(restored.penaltyDraft.round.penalties[0].changes, [-40,0,0,0])
+  assert.equal(resetMatchScores(restored).penaltyDraft, undefined)
+  assert.deepEqual(clearPenaltyDraft(restored), base)
+  const final = recordRound(restored, 0, { ...restored.penaltyDraft.round, draw:true }, 3)
+  assert.equal(final.penaltyDraft, undefined)
+  updateMatch(final)
+  assert.deepEqual(scoreSummary(loadMatches()[0].records).totals, [-40,0,0,0])
+  const edited = readMatchRecord(final, 'unused')
+  edited.records[0].penalties[0].changes[0] = -80
+  assert.deepEqual(roundChanges(final.records[0]), [-40,0,0,0])
+  assert.throws(() => stagePenaltyDraft(base, 1, draft))
+})
+
 test('首次跳转异常、失败或丢失回调后，首页仍可继续导航', async (t) => {
   const { openNewMatch, openSection } = await vite.ssrLoadModule('/src/adapters/navigation.ts')
   const requests = []

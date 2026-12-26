@@ -46,7 +46,11 @@ function checkedMatch(value, rules) {
     check(Array.isArray(adjustments) && adjustments.length === rules.playerIndexes.length && adjustments.every(validPoints)
       && validPoints(fan) && validSeat(winner) && validSeat(discarder) && typeof draw === 'boolean'
       && Array.isArray(fanIds) && fanIds.length <= rules.FAN_OPTIONS.length && fanIds.every(Number.isSafeInteger), 'INVALID', '盘分或番种格式无效')
-    return { adjustments, fan, winner, discarder, draw, fanIds }
+    try {
+      return { adjustments, fan, winner, discarder, draw, fanIds, ...rules.penaltyFields(round.penalties, draw ? -1 : winner) }
+    } catch (error) {
+      throw new BackupError('INVALID', error.message)
+    }
   })
   return { id: matchId(id), name, createdAt, startTime, endTime, names, records: rows }
 }
@@ -80,6 +84,8 @@ function createPersonalBackupService(repository, rules, now = Date.now) {
     return repository.transaction(async (tx) => {
       const prior = await tx.read(id)
       verifyOwner(prior, actor)
+      check(!input.legacyClient || !prior?.match?.records?.some(row => row.penalties?.length),
+        'INVALID', '云端记录含处罚，请更新小程序后再替换')
       if (prior && JSON.stringify(checkedMatch(prior.match, rules)) === JSON.stringify(match)) return describe(prior)
       check((prior?.version ?? 0) === expectedVersion, 'CONFLICT', '已有不同的云端备份，请核对后再替换')
       const backedUpAt = now()

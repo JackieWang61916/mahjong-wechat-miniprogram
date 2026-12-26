@@ -2,9 +2,14 @@
 import { computed, ref, watch } from 'vue'
 import { onLoad, onShareAppMessage, onShow, onUnload } from '@dcloudio/uni-app'
 import BottomNav from '../../components/BottomNav.vue'
+import PenaltyEditor from '../../components/PenaltyEditor.vue'
+import PenaltyDetails from '../../components/PenaltyDetails.vue'
+import { signedPoints } from '../../components/penalty-labels'
+import { applyPenalty, isStopped, type RoundPenalty } from '../../core/penalties'
 import {
   FAN_GROUPS, MIN_FAN, ROUND_COUNT, WINDS, chaseTable, cloneRecord, emptyRound, fanName, formatTimestamp,
-  newMatchRecord, playerIndexes, recordRound, resetMatchScores, roundLabels, scoreSummary, startMatchRecord, toggleRoundFan, validateNames,
+  clearPenaltyDraft, newMatchRecord, playerIndexes, recordRound, resetMatchScores, roundChanges, roundLabels,
+  scoreSummary, stagePenaltyDraft, startMatchRecord, toggleRoundFan, validateNames,
   type MatchRecord, type RoundRecord,
 } from '../../core/matches'
 import { confirmFanSelection, hideKeyboard, observeInputViewport, showMessage } from '../../adapters/feedback'
@@ -44,6 +49,14 @@ const showChaseModal = ref(false)
 const showResetModal = ref(false)
 const draft = ref<RoundRecord>(emptyRound())
 const roundIndex = ref(0)
+const penaltySeat = ref<number | null>(null)
+const detailIndex = ref<number | null>(null)
+const detailRecord = computed(() => detailIndex.value === null ? undefined : state.value.records[detailIndex.value])
+const penaltyPreview = computed(() => {
+  const hand = draft.value
+  if (!hand.penalties?.length || (!hand.draw && (hand.winner < 0 || hand.discarder < 0))) return []
+  return roundChanges({ ...hand, fan: hand.draw ? 0 : Math.max(MIN_FAN, Number(hand.fan) || MIN_FAN) })
+})
 
 const windClasses = ['wind-east', 'wind-south', 'wind-west', 'wind-north']
 const windLabels = computed(() => language.value === 'en' ? ['E', 'S', 'W', 'N'] : WINDS)
@@ -191,13 +204,40 @@ function canEditRow(index: number) {
 
 function openScoreEditor(index: number) {
   if (!canEditRow(index)) return
-  const record = state.value.records[index]
+  const pending = state.value.penaltyDraft
+  if (pending && pending.index !== index) {
+    showMessage(tr('请先处理已暂存的盘分', 'Finish or discard the saved draft first'))
+    index = pending.index
+  }
+  const record = pending?.round ?? state.value.records[index]
   draft.value = record ? cloneRecord(record) : { ...emptyRound(), fan: MIN_FAN }
   roundIndex.value = index
+  penaltySeat.value = null
   showScoreModal.value = true
 }
 
+function showPenaltyDetail(index: number) {
+  if (state.value.records[index]?.penalties?.length) detailIndex.value = index
+}
+
+function stagePenalty(round: RoundRecord) {
+  const next = stagePenaltyDraft(state.value, roundIndex.value, round)
+  return persist(next, tr('处罚暂存失败，请重试', 'Could not save penalty draft'))
+}
+
+function changePenalty(entry?: RoundPenalty, previous = penaltySeat.value ?? -1) {
+  const next = applyPenalty(draft.value, previous, entry)
+  if (!stagePenalty(next)) return
+  draft.value = next
+  penaltySeat.value = null
+}
+
+function discardPenaltyDraft() {
+  if (persist(clearPenaltyDraft(state.value), tr('丢弃草稿失败', 'Could not discard draft'))) closeScoreEditor()
+}
+
 function closeScoreEditor() {
+  if (state.value.penaltyDraft && !stagePenalty(draft.value)) return
   showScoreModal.value = false
   hideKeyboard()
 }
@@ -208,7 +248,7 @@ function adjustFan(delta: number) {
 
 function selectWinner(index: number) {
   const record = draft.value
-  if (record.winner === index) return
+  if (record.winner === index || isStopped(record.penalties, index)) return
   if (record.discarder === record.winner || record.discarder === index) record.discarder = -1
   record.winner = index
 }
@@ -274,7 +314,8 @@ function saveScoreRecord() {
         </view>
 
         <view v-for="(label, row) in displayRounds" :key="label" class="score-row">
-          <text class="round-cell" :class="windClasses[Math.floor(row / 4)]">{{ label }}</text>
+          <text class="round-cell" :class="[windClasses[Math.floor(row / 4)], { 'has-penalty': state.records[row]?.penalties?.length }]"
+            @tap="showPenaltyDetail(row)">{{ label }}</text>
           <template v-for="player in playerIndexes" :key="player">
             <text class="score-value" :class="roundScoreClass(row, player)">{{ scores.roundScores[row]?.[player] ?? '' }}</text>
             <text class="cumulative">{{ scores.cumulativeScores[row]?.[player] ?? '' }}</text>
@@ -293,8 +334,12 @@ function saveScoreRecord() {
               </view>
             </scroll-view>
             <button v-else-if="canEditRow(row)" class="row-button" @tap="openScoreEditor(row)">
-              <text v-if="remarkLines[row]" class="fit-text">{{ remarkLines[row][0] }}</text>
+              <text v-if="state.penaltyDraft?.index === row" class="penalty-pending">{{ tr('暂存', 'Draft') }}</text>
+              <text v-else-if="remarkLines[row]" class="fit-text">{{ remarkLines[row][0] }}</text>
               <text v-else class="score-entry-label">{{ tr('计分', 'Score') }}</text>
+            </button>
+            <button v-else-if="state.records[row]?.penalties?.length" class="row-button" @tap="showPenaltyDetail(row)">
+              <text class="fit-text">{{ remarkLines[row]?.[0] }}</text>
             </button>
             <text v-else-if="remarkLines[row]" class="fit-text">{{ remarkLines[row][0] }}</text>
           </view>
@@ -318,7 +363,7 @@ function saveScoreRecord() {
         <view class="modal-title">{{ tr('编辑选手姓名', 'Edit player names') }}</view>
         <view v-for="(wind, index) in windLabels" :key="wind" class="name-input-row">
           <text class="name-wind">{{ wind }}</text>
-          <input v-model="nameDraft[index]" class="name-input" maxlength="12" :placeholder="tr('输入姓名', 'Enter name')" />
+          <input :id="'player-name-' + index" v-model="nameDraft[index]" class="name-input" maxlength="12" :placeholder="tr('输入姓名', 'Enter name')" />
         </view>
         <view v-if="nameError" class="name-error">{{ nameError }}</view>
         <view class="modal-actions">
@@ -329,8 +374,17 @@ function saveScoreRecord() {
     </view>
 
     <view v-if="showScoreModal" class="modal-mask">
-      <view class="modal-card score-modal">
-        <view class="modal-title">{{ displayRounds[roundIndex] }} · {{ tr('计分', 'Score') }}</view>
+      <view v-if="penaltySeat !== null" class="penalty-dialog">
+        <PenaltyEditor :title="displayRounds[roundIndex]" :names="state.names" :fields="draft"
+          :draw="draft.draw" :previous-seat="penaltySeat" @save="changePenalty($event)" @cancel="penaltySeat = null" />
+      </view>
+      <view v-else class="modal-card score-modal" :class="{ 'with-penalty': draft.penalties?.length }">
+        <view class="modal-title penalty-header">
+          <text>{{ displayRounds[roundIndex] }} · {{ tr('计分', 'Score') }}</text>
+          <button class="penalty-open" :disabled="draft.penalties?.length === 4" @tap="penaltySeat = -1">
+            {{ draft.penalties?.length ? tr('＋ 添加处罚', '+ Penalty') : tr('本盘处罚', 'Penalty') }}
+          </button>
+        </view>
         <view class="fan-control">
           <button v-for="delta in [-10, -5, -1]" :key="delta" class="step-button" :disabled="draft.draw" @tap="adjustFan(delta)">{{ delta }}</button>
           <input v-model.number="draft.fan" class="fan-input" type="number" :disabled="draft.draw" />
@@ -342,19 +396,22 @@ function saveScoreRecord() {
         <view class="player-grid">
           <view v-for="(name, index) in state.names" :key="index" class="form-player">
             <text class="player-name">{{ name || windLabels[index] }}</text>
-            <button v-if="!draft.draw" class="player-choice" :class="{ selected: draft.winner === index }" @tap="selectWinner(index)">
+            <button v-if="!draft.draw && isStopped(draft.penalties, index)" class="player-choice stopped" @tap="penaltySeat = index">{{ tr('停和', 'Stopped') }}</button>
+            <button v-else-if="!draft.draw" :id="'winner-' + index" class="player-choice" :class="{ selected: draft.winner === index }" @tap="selectWinner(index)">
               <text class="choice-mark">{{ draft.winner === index ? '✓' : '' }}</text>{{ tr('和牌', 'Win') }}
             </button>
-            <button v-if="!draft.draw" class="player-choice" :class="{ selected: draft.discarder === index }" @tap="draft.discarder = index">
+            <button v-if="!draft.draw" :id="'from-' + index" class="player-choice" :class="{ selected: draft.discarder === index }" @tap="draft.discarder = index">
               <text class="choice-mark">{{ draft.discarder === index ? '✓' : '' }}</text>{{ draft.winner === index && draft.discarder === index ? tr('自摸', 'Self-draw') : tr('点炮', 'Deal-in') }}
             </button>
             <label class="adjust-label">{{ tr('调整', 'Adj.') }}<input v-model.number="draft.adjustments[index]" class="adjust-input" type="number" /></label>
           </view>
         </view>
-        <view v-if="draft.draw" class="draw-hint">{{ tr('荒庄本盘不产生和牌分，仍可记录四家的调整分。', 'No winning points for a draw. You can still enter adjustments.') }}</view>
+        <view v-if="draft.draw" class="draw-hint">{{ tr('荒庄不产生和牌分，调整分和处罚仍计入本盘。', 'Draws still include adjustments and penalties.') }}</view>
+        <PenaltyDetails v-if="draft.penalties?.length" :names="state.names" :entries="draft.penalties" editable
+          @edit="penaltySeat = $event" @remove="changePenalty(undefined, $event)" />
 
-        <view class="fan-heading"><text>{{ tr('标记番种', 'Fan patterns') }}</text><text>{{ tr(`已选 ${draft.fanIds.length} 项`, `${draft.fanIds.length} selected`) }}</text></view>
-        <scroll-view class="fan-table" scroll-y>
+        <view v-if="!draft.draw" class="fan-heading"><text>{{ tr('标记番种', 'Fan patterns') }}</text><text>{{ tr(`已选 ${draft.fanIds.length} 项`, `${draft.fanIds.length} selected`) }}</text></view>
+        <scroll-view v-if="!draft.draw" class="fan-table" scroll-y>
           <view v-for="group in FAN_GROUPS" :key="group.fan" class="fan-group">
             <text class="fan-group-label">{{ group.fan }}{{ tr('番', ' fan') }}</text>
             <view class="fan-group-grid">
@@ -366,10 +423,22 @@ function saveScoreRecord() {
             </view>
           </view>
         </scroll-view>
+        <view v-if="penaltyPreview.length" class="net-preview">
+          <text v-for="(n, i) in penaltyPreview" :key="i">{{ windLabels[i] }} {{ signedPoints(n) }}</text>
+        </view>
         <view class="modal-actions">
           <button class="ghost-button" @tap.stop="closeScoreEditor">{{ tr('关闭', 'Close') }}</button>
+          <button v-if="state.penaltyDraft && true" class="ghost-button" @tap.stop="discardPenaltyDraft">{{ tr('丢弃草稿', 'Discard') }}</button>
           <button class="primary-button" @tap.stop="saveScoreRecord">{{ tr('确定', 'OK') }}</button>
         </view>
+      </view>
+    </view>
+
+    <view v-if="detailIndex !== null && detailRecord?.penalties?.length" class="modal-mask">
+      <view class="modal-card score-modal">
+        <view class="modal-title">{{ displayRounds[detailIndex] }} · {{ tr('本盘明细', 'Hand details') }}</view>
+        <PenaltyDetails :names="state.names" :entries="detailRecord.penalties" :record="detailRecord" />
+        <view class="modal-actions"><button class="primary-button" @tap="detailIndex = null">{{ tr('关闭', 'Close') }}</button></view>
       </view>
     </view>
 
@@ -401,6 +470,7 @@ function saveScoreRecord() {
 </template>
 
 <style scoped src="./fan-remarks.css"></style>
+<style scoped src="./penalty-layout.css"></style>
 <style scoped>
 .score-page {
   box-sizing: border-box;

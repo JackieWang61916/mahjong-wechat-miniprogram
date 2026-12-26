@@ -15,10 +15,10 @@ if (typeof appId !== 'string' || !/^wx[\da-f]{16}$/.test(appId)) {
 }
 
 const functionFiles = [
-  'config.json', 'index.js', 'package.json', 'package-lock.json',
+  'config.json', 'index.js', 'package.json', 'package-lock.json', 'compat.cjs',
   'history.cjs', 'personal-backup.cjs', 'repository.cjs', 'room-avatar.cjs', 'room-code.cjs', 'service.cjs',
 ]
-const scoringFiles = ['fans.js', 'matches.js', 'fan-validation.js']
+const scoringFiles = ['fans.js', 'matches.js', 'penalties.js', 'fan-validation.js']
 
 function verifyGeneratedDirectory(directory, allowedFiles, allowedDirectory) {
   if (!existsSync(directory)) return
