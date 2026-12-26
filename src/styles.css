@@ -1,6 +1,31 @@
+/* #ifdef MP-WEIXIN */
+/* 无 Times New Roman 的设备使用 Liberation Serif 2.1.5 的等宽数字子集。
+   仅含 0–9，授权见 assets/roman-digits-LICENSE.txt。 */
+@font-face {
+  font-family: "MCR Roman Digits";
+  src: local("Times New Roman"), local("TimesNewRomanPSMT"),
+    url("./assets/roman-digits-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0030-0039;
+}
+@font-face {
+  font-family: "MCR Roman Digits";
+  src: local("Times New Roman Bold"), local("TimesNewRomanPS-BoldMT"),
+    url("./assets/roman-digits-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+  unicode-range: U+0030-0039;
+}
+/* #endif */
+
 :root, page {
   color-scheme: light;
-  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family:
+    /* #ifdef MP-WEIXIN */
+    "MCR Roman Digits",
+    /* #endif */
+    "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   background: #f7f8fa;
   color: #111827;
   --ui-bg: #f7f8fa;
