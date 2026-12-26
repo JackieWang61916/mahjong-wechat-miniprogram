@@ -405,7 +405,8 @@ function createRoomService(repository, rules, { now = Date.now, makeToken = () =
     }
     if (event.knownVersion === room.version) return { snapshot: null }
     const change = room.lastChange
-    if (event.knownVersion !== undefined && room.match && !room.match.endTime && change
+    // 旧版会传 knownVersion，却只读取 snapshot。仅给支持新协议的客户端发单盘增量。
+    if (!event.legacyClient && event.knownVersion !== undefined && room.match && !room.match.endTime && change
       && change.type === 'record' && change.fromVersion === event.knownVersion && change.version === room.version) {
       return { snapshot: null, delta: change }
     }

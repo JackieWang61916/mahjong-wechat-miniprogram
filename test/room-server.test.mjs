@@ -399,6 +399,13 @@ test('旧客户端收到可直接累加的兼容分数，不能覆盖已含处�
   assert.deepEqual(legacy.adjustments,[-40,2,0,0])
   assert.equal(legacy.penalties,undefined)
   assert.deepEqual(view.snapshot.match.records[0].adjustments,[0,2,0,0])
+  // 早期客户端会携带 knownVersion，但只消费 snapshot。
+  const oldPoll = await call('south-secret', 'get', { roomId, knownVersion:version, legacyClient:true })
+  assert.equal(oldPoll.snapshot?.version, saved.version)
+  assert.deepEqual(legacyResult({ ok:true, data:oldPoll }).data.snapshot.match.records[0], legacy)
+  assert.deepEqual(await call('south-secret', 'get', {
+    roomId, knownVersion:saved.version, legacyClient:true,
+  }), { snapshot:null })
   const delta = await call('north-secret','get',{roomId,knownVersion:version})
   assert.deepEqual(legacyResult({ok:true,data:delta}).data.delta.record,legacy)
   assert.deepEqual(legacyResult({ok:true,data:{items:[saved]}}).data.items[0].match.records[0],legacy)
