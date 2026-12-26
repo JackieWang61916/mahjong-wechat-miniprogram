@@ -2,8 +2,8 @@
   "name": "国标麻将计分器",
   "appid": "__UNI__MCRMAHJONG",
   "description": "国标麻将计分与牌型分析工具",
-  "versionName": "1.2.4",
-  "versionCode": "10204",
+  "versionName": "1.2.5",
+  "versionCode": "10205",
   "transformPx": false,
   "h5": {
     "title": "国标麻将计分器",
