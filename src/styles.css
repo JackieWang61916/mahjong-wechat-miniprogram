@@ -17,6 +17,15 @@
   font-display: swap;
   unicode-range: U+0030-0039;
 }
+
+/* 两张计分表共用字号。窄屏为负号和四位累计分留宽，短屏按行高收紧。 */
+.score-page .score-row {
+  --score-size: clamp(11px, min(calc(5vw - 5px), calc(var(--score-vh, 1vh) * 2.1)), 15px);
+}
+.score-page .score-row .cumulative,
+.score-page .score-row .total-value {
+  font-size: calc(var(--score-size) - 1px);
+}
 /* #endif */
 
 :root, page {
