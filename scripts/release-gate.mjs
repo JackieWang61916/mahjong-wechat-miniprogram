@@ -28,6 +28,7 @@ const steps = [
   ['fan and room scoring tests', npm, ['run', 'test:fan']],
   ['room and cloud tests', npm, ['run', 'test:rooms']],
   ['history window tests', npm, ['run', 'test:history-window']],
+  ['wechat update tests', npm, ['run', 'test:updates']],
   ['wechat build', npm, ['run', 'build:mp-weixin']],
   ['cloud history pressure normal', 'node', ['scripts/cloud-history-pressure.cjs', 'dist/build/mp-weixin', 'normal', '2000']],
   ['cloud history pressure long fields', 'node', ['scripts/cloud-history-pressure.cjs', 'dist/build/mp-weixin', 'long', '500']],

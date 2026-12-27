@@ -6,12 +6,43 @@ import { masterIcons } from '../../assets/master-icons'
 import { useLanguage } from '../../adapters/language'
 import { getAppShareMessage, openNewMatch, openSection } from '../../adapters/navigation'
 import { loadMatchCount } from '../../adapters/storage'
+// #ifdef MP-WEIXIN
+import { onHide, onReady, onUnload } from '@dcloudio/uni-app'
+import { showMessage } from '../../adapters/feedback'
+import { canRestartFromHome } from '../../adapters/navigation'
+import { miniProgramVersion, wechatUpdates } from '../../adapters/wechat-update'
+// #endif
 
 const { tr, toggleLanguage } = useLanguage()
 const matchCount = ref(0)
 onShow(() => { matchCount.value = loadMatchCount() })
 // #ifdef MP-WEIXIN
 onShareAppMessage(getAppShareMessage)
+const currentVersion = miniProgramVersion(process.env.UNI_APP_VERSION_NAME || '')
+const { prompt: showUpdate, available: updateAvailable, open: openUpdate, later: updateLater } = wechatUpdates
+let rendered = false
+let shown = false
+const safeHome = () => shown && rendered && canRestartFromHome()
+onShow(() => {
+  shown = true
+  if (rendered) wechatUpdates.enterHome(safeHome)
+})
+onReady(() => {
+  rendered = true
+  if (shown) wechatUpdates.enterHome(safeHome)
+})
+function leaveHome() {
+  shown = false
+  wechatUpdates.leaveHome(safeHome)
+}
+onHide(leaveHome)
+onUnload(leaveHome)
+
+function restartForUpdate() {
+  if (wechatUpdates.confirm() === false) {
+    showMessage(tr('暂时无法更新，请稍后重试', 'Could not restart. Please try again later.'))
+  }
+}
 // #endif
 </script>
 
@@ -47,6 +78,24 @@ onShareAppMessage(getAppShareMessage)
       <!-- #endif -->
       <button class="language-button" :aria-label="tr('切换为英语', 'Switch to Chinese')" @tap="toggleLanguage">{{ tr('English', '中文') }}</button>
     </view>
+    <!-- #ifdef MP-WEIXIN -->
+    <view class="home-version">
+      <button v-if="updateAvailable" class="version-update" @tap="openUpdate">
+        v{{ currentVersion }} · {{ tr('新版已就绪，点击更新', 'Update available') }}
+      </button>
+      <text v-else>{{ tr('版本', 'Version') }} v{{ currentVersion }}</text>
+    </view>
+    <view v-if="showUpdate" class="update-mask" @touchmove.stop.prevent>
+      <view class="update-card" role="dialog" aria-modal="true" :aria-label="tr('发现新版本', 'Update available')">
+        <text class="update-title">{{ tr('发现新版本', 'Update available') }}</text>
+        <text class="update-copy">{{ tr('新版已下载，重启小程序即可使用。已保存的对局和草稿会保留。', 'Restart to use the new version. Saved matches and drafts will be kept.') }}</text>
+        <view class="update-actions">
+          <button class="update-later" @tap.stop="updateLater">{{ tr('稍后更新', 'Later') }}</button>
+          <button class="update-now" @tap.stop="restartForUpdate">{{ tr('立即更新', 'Update now') }}</button>
+        </view>
+      </view>
+    </view>
+    <!-- #endif -->
     <BottomNav active="home" />
   </view>
 </template>
@@ -93,7 +142,18 @@ onShareAppMessage(getAppShareMessage)
   .language-button { position: static; transform: none; }
 }
 /* #ifdef MP-WEIXIN */
-@media (max-height: 620px) {
+.home-version { position: absolute; left: 0; right: 0; bottom: calc(var(--bottom-nav-space) + 6px); display: flex; align-items: center; justify-content: center; min-height: 36px; color: var(--ui-muted); font-size: 12px; }
+.version-update { margin: 0; padding: 0 12px; background: transparent; color: var(--ui-accent); font-size: 12px; line-height: 40px; }
+.update-mask { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30; display: flex; justify-content: center; align-items: center; padding: 20px; background: rgba(0, 0, 0, .42); }
+.update-card { width: 100%; max-width: 320px; max-height: 100%; overflow-y: auto; padding: 20px 16px 16px; border-radius: 14px; background: var(--ui-surface); box-sizing: border-box; }
+.update-title { display: block; font-size: 18px; font-weight: 700; }
+.update-copy { display: block; margin: 10px 0 18px; font-size: 14px; line-height: 1.6; color: #4b5563; }
+.update-actions { display: flex; gap: 8px; }
+.update-later, .update-now { flex: 1; margin: 0; padding: 0 4px; border: 1px solid #292929; border-radius: 7px; font-size: 15px; font-weight: 650; line-height: 42px; }
+.update-later { color: #292929; background: var(--ui-surface); }
+.update-now { color: #fff; background: #292929; }
+@media (max-height: 620px), (min-width: 480px) and (max-height: 940px) {
+  .home-page { padding-bottom: calc(var(--bottom-nav-space) + 62px); }
   .entry-list { position: static; margin-top: 32px; transform: none; }
   .language-button { position: static; transform: none; }
 }

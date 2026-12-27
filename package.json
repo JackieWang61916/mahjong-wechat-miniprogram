@@ -1,6 +1,6 @@
 {
   "name": "mcr-mahjong-uniapp",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "private": true,
   "description": "国标麻将计分器的 uni-app + Vue 3 + TypeScript 跨端原型",
   "scripts": {
@@ -12,7 +12,8 @@
     "test:matches": "node --test test/matches.test.mjs",
     "test:fan": "node --test --test-concurrency=1 test/fan-validation.test.mjs test/room-scoring.test.mjs",
     "test:history-window": "node --test test/history-window.test.mjs",
-    "test:all": "npm run typecheck && npm run test:matches && npm run test:fan && npm run test:rooms && npm run test:history-window",
+    "test:updates": "node --test test/wechat-update.test.mjs",
+    "test:all": "npm run typecheck && npm run test:matches && npm run test:fan && npm run test:rooms && npm run test:history-window && npm run test:updates",
     "release:gate": "node scripts/release-gate.mjs",
     "probe:cloud-history": "npm run build:mp-weixin && node scripts/cloud-history-pressure.cjs dist/build/mp-weixin",
     "build:room-cloud": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir cloudfunctions/mahjongRoom/scoring src/core/matches.ts src/core/fan-validation.ts",

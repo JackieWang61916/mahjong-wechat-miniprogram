@@ -63,6 +63,17 @@ export function getAppShareMessage() {
 let activeNavigation: { finish: () => void; launch?: MatchLaunch; accepted: boolean } | undefined
 let pendingNew: MatchLaunch | undefined
 
+// 更新只允许在独立首页执行，避免丢掉页面栈中的计分表或尚未完成的跳转。
+export function canRestartFromHome(): boolean {
+  if (activeNavigation || pendingNew) return false
+  try {
+    const stack = getCurrentPages()
+    return stack.length === 1 && stack[0]?.route === routes.home
+  } catch {
+    return false
+  }
+}
+
 function reachedScoreboard(id: string) {
   return getCurrentPages().some((page) =>
     page.route === routes.score && (page as { options?: { id?: string } }).options?.id === id)

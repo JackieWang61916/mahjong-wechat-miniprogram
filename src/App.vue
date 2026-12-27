@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { onLaunch } from '@dcloudio/uni-app'
+// #ifdef MP-WEIXIN
+import { onHide, onLaunch, onShow } from '@dcloudio/uni-app'
+import { wechatUpdates } from './adapters/wechat-update'
 
-onLaunch(() => {
-  // 规则版本固定在页面状态中，后续可从设置页切换规则集。
-})
+onLaunch(wechatUpdates.install)
+onShow(() => wechatUpdates.foreground(true))
+onHide(() => wechatUpdates.foreground(false))
+// #endif
 </script>
 
 <template>

@@ -1,6 +1,9 @@
 /// <reference types="vite/client" />
 
 import type { RoomActions, RoomSnapshot } from './types'
+// #ifdef MP-WEIXIN
+import { wechatUpdates } from '../adapters/wechat-update'
+// #endif
 
 declare const wx: {
   cloud?: {
@@ -61,6 +64,9 @@ export async function callRoom<Action extends keyof RoomActions>(
     String(import.meta.env.VITE_ROOM_CLOUD_RELEASE || '').trim(),
   )
   let response: { result?: unknown }
+  // #ifdef MP-WEIXIN
+  const releaseUpdate = wechatUpdates.hold()
+  // #endif
   try {
     if (initializedEnvironment !== env) {
       wx.cloud.init({ env, traceUser: false })
@@ -75,6 +81,10 @@ export async function callRoom<Action extends keyof RoomActions>(
     })
   } catch {
     throw new RoomError('OFFLINE', '暂未收到房间服务响应，请检查网络后重试。')
+  } finally {
+    // #ifdef MP-WEIXIN
+    releaseUpdate()
+    // #endif
   }
   const result = response.result as RoomResult<RoomActions[Action]['output']> | undefined
   if (result?.ok === true) return result.data
