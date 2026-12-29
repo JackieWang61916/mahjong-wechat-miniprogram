@@ -14,6 +14,31 @@ const { fanName, toggleRoundFan } = await vite.ssrLoadModule('/src/core/matches.
 
 const fields = { winner: 1, discarder: 3, fan: 12, fanIds: [35], adjustments: [0, -2, 2, 0] }
 
+test('普通和房间录分保留不计番标签，自动填入有效番数，也允许手动提高番数', async () => {
+  const { emptyRound, newMatchRecord, recordRound, roundChanges } = await vite.ssrLoadModule('/src/core/matches.ts')
+  const match = { ...newMatchRecord('test-local', 1), startTime: 2 }
+  const initial = { ...emptyRound(), winner: 0, discarder: 1, fan: 8 }
+  for (const [ids, expected] of [
+    [[22, 76], 24], [[76, 22], 24], [[1, 38, 48], 88], [[19, 59], 24], [[43, 59], 8],
+    [[22, 76, 61], 26], [[5, 17], 88], [[14, 69, 70], 48], [[22, 61], 26],
+  ]) {
+    const draft = ids.reduce(toggleRoundFan, initial)
+    assert.equal(draft.fan, expected, fanName(draft))
+    assert.deepEqual(draft.fanIds, ids)
+    for (const fan of [expected, expected + 6]) {
+      const edited = { ...draft, fan }
+      const local = recordRound(match, 0, edited, 3).records[0]
+      const room = prepareRoomRound('discard', edited)
+      assert.deepEqual(local, room)
+      assert.equal(local.fan, fan)
+      assert.deepEqual(roundChanges(local), [24 + fan, -8 - fan, -8, -8])
+    }
+  }
+  const selected = [22, 76].reduce(toggleRoundFan, initial)
+  assert.equal(toggleRoundFan(selected, 22).fan, 8)
+  assert.equal(toggleRoundFan(selected, 76).fan, 24)
+})
+
 test('四人手填允许正负、零及非零和，只有勾选者停和，可打出点炮牌', async () => {
   const { parsePenaltyChange, applyPenalty, isStopped } = await vite.ssrLoadModule('/src/core/penalties.ts')
   assert.deepEqual(['−30','+10', ' １０ ', '', '－0', '1000000'].map(parsePenaltyChange), [-30,10,10,0,0,1000000])

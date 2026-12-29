@@ -85,7 +85,7 @@ const englishFanLabels = new Map([
   ['无字', 'No Honors'],
   ['边张', 'Edge Wait'],
   ['坎张', 'Closed Wait'],
-  ['单调将', 'Single Wait'],
+  ['单钓将', 'Single Wait'],
   ['自摸', 'Self-Draw'],
   ['花牌', 'Flower Tiles'],
 

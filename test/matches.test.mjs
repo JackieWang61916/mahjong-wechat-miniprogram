@@ -580,11 +580,324 @@ test('独立存储改单局只写目标键，删除只更新索引并移除目�
   t.after(() => { delete globalThis.uni })
 
   updateMatch({ ...first, name: '改名' })
-  assert.deepEqual(writes, [firstKey, indexKey])
+  assert.deepEqual(writes, [firstKey])
   writes.length = 0
   deleteMatch('second')
   assert.deepEqual(writes, [indexKey, `remove:${secondKey}`])
   assert.deepEqual(loadMatches().map((match) => match.id), ['first'])
+})
+
+function storageFixture(t) {
+  const cache = new Map()
+  const reads = []
+  const writes = []
+  const messages = []
+  const index = MATCH_STORAGE_KEY + '-index-v2'
+  const key = id => MATCH_STORAGE_KEY + '-record-v2:' + encodeURIComponent(id)
+  globalThis.uni = {
+    getAccountInfoSync: () => ({ miniProgram: { envVersion: 'release' } }),
+    getDeviceInfo: () => ({ platform: 'android' }),
+    getStorageInfoSync: () => ({ keys: [...cache.keys()] }),
+    getStorageSync(k) {
+      reads.push(k)
+      return structuredClone(cache.get(k))
+    },
+    setStorageSync(k, value) {
+      writes.push(k)
+      cache.set(k, structuredClone(value))
+    },
+    removeStorageSync(k) { cache.delete(k) },
+    showToast({ title }) { messages.push(title) },
+  }
+  t.after(() => { delete globalThis.uni })
+  return { cache, index, key, reads, writes, messages }
+}
+
+test('500 局时修改一盘只读写目标对局，不依赖第二次索引写入', t => {
+  const { cache, index, key, reads, writes } = storageFixture(t)
+  const matches = Array.from({ length: 500 }, (_, i) => newMatchRecord('local-' + i, i + 1))
+  saveMatches(matches)
+  const before = structuredClone(cache.get(index))
+  const write = uni.setStorageSync
+  uni.setStorageSync = (k, value) => {
+    if (k === index) throw new Error('index write refused')
+    write(k, value)
+  }
+  reads.length = writes.length = 0
+  const edit = { ...matches[249], records: [emptyRound()] }
+  updateMatch(edit)
+  assert.deepEqual(writes, [key(edit.id)])
+  assert.ok(reads.length <= 4, '更新不能遍历历史')
+  assert.ok(reads.every(k => k === index || k === key(edit.id)))
+  assert.deepEqual(cache.get(index), before)
+  assert.deepEqual(cache.get(key(edit.id)), edit)
+})
+
+test('按编号打开只读取指定对局，保留旧番数和处罚草稿，不误读其他环境', async t => {
+  const { loadMatchById } = await vite.ssrLoadModule('/src/adapters/storage.ts')
+  const { reads, cache, index, key } = storageFixture(t)
+  const record = { ...emptyRound(), fan: 25, fanIds: [22, 76], winner: 0, discarder: 1 }
+  const active = { ...newMatchRecord('a/b:甲', 1), startTime: 2, records: [record],
+    penaltyDraft: { index: 1, round: { ...emptyRound(), penalties: [
+      { seat: 2, kind: 'notReady', changes: [10, 10, -30, 10] },
+    ] } } }
+  saveMatches([newMatchRecord('other', 1), active])
+  reads.length = 0
+  assert.deepEqual(loadMatchById(active.id), active)
+  assert.ok(reads.every(k => k === key(active.id) || k === index))
+  assert.ok(reads.length <= 3)
+  assert.equal(loadMatchById('unknown'), undefined)
+  cache.set(key('orphan'), newMatchRecord('orphan', 1))
+  assert.equal(loadMatchById('orphan'), undefined)
+  uni.getAccountInfoSync = () => ({ miniProgram: { envVersion: 'trial' } })
+  assert.equal(loadMatchById(active.id), undefined)
+  cache.set(MATCH_STORAGE_KEY + '-test', [null, { name: '旧局' }])
+  assert.equal(loadMatchById('legacy-1').name, '旧局')
+})
+
+test('索引消失、结构损坏或重复时按当前环境重建，新建和重开均不遮住旧局', async t => {
+  const { createMatch, loadMatchById } = await vite.ssrLoadModule('/src/adapters/storage.ts')
+  const { cache, index, key } = storageFixture(t)
+  const first = newMatchRecord('old/甲', 1)
+  const second = newMatchRecord('old%乙', 2)
+  cache.set(key(first.id), first)
+  cache.set(key(second.id), second)
+  cache.set(MATCH_STORAGE_KEY + '-test-record-v2:trial', newMatchRecord('trial', 3))
+  cache.set(MATCH_STORAGE_KEY + '-record-v2:%zz', { unrecognized: true })
+  for (const broken of [undefined, 'broken', ['bad', 'bad'], { version: 2, ids: null }]) {
+    if (broken === undefined) cache.delete(index)
+    else cache.set(index, broken)
+    assert.equal(loadMatchCount(), 2)
+    assert.deepEqual(loadMatches({ strict: true }), [second, first])
+    assert.deepEqual(cache.get(index).ids, [second.id, first.id])
+  }
+  cache.delete(index)
+  const created = createMatch()
+  assert.deepEqual(loadMatches().map(row => row.id), [created.id, second.id, first.id])
+  assert.deepEqual(loadMatchById(first.id), first)
+  assert.deepEqual(cache.get(MATCH_STORAGE_KEY + '-record-v2:%zz'), { unrecognized: true })
+})
+
+test('单局缺失、损坏或读盘异常都不会挡住好局，不清除异常原件或其他索引项', async t => {
+  const { loadMatchById, createMatch } = await vite.ssrLoadModule('/src/adapters/storage.ts')
+  const { cache, index, key, messages } = storageFixture(t)
+  const rows = ['missing', 'corrupt', 'mismatch', 'busy', 'good', 'last'].map((id, i) => newMatchRecord(id, i + 1))
+  saveMatches(rows)
+  const broken = { ...rows[1], records: [{ ...emptyRound(), penalties: [{ kind: 'bad' }] }] }
+  cache.delete(key('missing'))
+  cache.set(key('corrupt'), broken)
+  cache.set(key('mismatch'), rows[3])
+  const read = uni.getStorageSync
+  uni.getStorageSync = k => {
+    if (k === key('busy')) throw new Error('IO')
+    return read(k)
+  }
+  assert.deepEqual(loadMatches(), rows.slice(4))
+  assert.match(messages[0], /部分/)
+  assert.throws(() => loadMatches({ strict: true }))
+  assert.equal(loadMatchById('missing'), undefined)
+  assert.equal(loadMatchById('mismatch'), undefined)
+  assert.equal(loadMatchById('corrupt'), undefined)
+  assert.deepEqual(loadMatchById('good'), rows[4])
+  assert.throws(() => updateMatch(rows[1]))
+  const edit = { ...rows[4], name: '已更新' }
+  updateMatch(edit)
+  const created = createMatch()
+  deleteMatch('last')
+  assert.deepEqual(loadMatches(), [created, edit])
+  assert.deepEqual(cache.get(index).ids, [created.id, ...rows.slice(0, 5).map(row => row.id)])
+  assert.deepEqual(cache.get(key('corrupt')), broken)
+  assert.deepEqual(cache.get(key('mismatch')), rows[3])
+  uni.getStorageSync = read
+  assert.deepEqual(loadMatchById('busy'), rows[3])
+})
+
+test('底部计分跳过打不开的单局，命中进行中的对局后不再查后续记录', async t => {
+  const { openSection } = await vite.ssrLoadModule('/src/adapters/navigation.ts')
+  const { reads, cache, key, writes } = storageFixture(t)
+  let destination = ''
+  globalThis.getCurrentPages = () => [{ route: 'pages/index/index' }]
+  t.after(() => { delete globalThis.getCurrentPages })
+  uni.navigateTo = opts => { destination = opts.url; opts.success() }
+  saveMatches([
+    newMatchRecord('unavailable', 10), newMatchRecord('not-started', 9),
+    { ...newMatchRecord('started', 8), startTime: 11 }, newMatchRecord('old', 7),
+  ])
+  cache.delete(key('unavailable'))
+  reads.length = writes.length = 0
+  openSection('score')
+  assert.equal(destination, '/pages/scoreboard/index?id=started')
+  assert.ok(!reads.includes(key('old')))
+  assert.deepEqual(writes, [])
+  assert.equal(loadMatchCount(), 3)
+  destination = ''
+  for (const id of ['not-started', 'started', 'old']) cache.delete(key(id))
+  openSection('score')
+  assert.equal(destination, '')
+  assert.deepEqual(writes, [], '历史异常不能自动新建空局')
+})
+
+test('本机删除须确认且只弹一次，取消、离开、存档变更和弹窗失败均不删除', async t => {
+  const { confirmHistoryDeletion } = await vite.ssrLoadModule('/src/pages/history/delete-match.ts')
+  const { cache, key } = storageFixture(t)
+  const other = newMatchRecord('other', 123)
+  const original = { ...newMatchRecord('target', 200), name: '本地测试', names: ['甲', '乙', '丙', '丁'] }
+  saveMatches([original, other])
+  const calls = []
+  uni.showModal = options => { calls.push(options) }
+  const request = (current = true) => confirmHistoryDeletion(original, () => current)
+  const canceled = request()
+  assert.equal(await request(), false)
+  assert.equal(calls.length, 1)
+  assert.match(calls[0].title, /本机/)
+  assert.match(calls[0].content, /本地测试/)
+  assert.match(calls[0].content, /云端/)
+  calls[0].success({ confirm: false })
+  assert.equal(await canceled, false)
+  const fail = request()
+  calls.at(-1).fail()
+  assert.equal(await fail, false)
+  const left = request(false)
+  calls.at(-1).success({ confirm: true })
+  assert.equal(await left, false)
+  assert.deepEqual(loadMatches(), [original, other])
+  const changed = request()
+  const edited = { ...original, name: '刚刚修改' }
+  updateMatch(edited)
+  calls.at(-1).success({ confirm: true })
+  assert.equal(await changed, false)
+  assert.deepEqual(loadMatches(), [edited, other])
+  const accepted = confirmHistoryDeletion(edited, () => true)
+  calls.at(-1).success({ confirm: true })
+  assert.equal(await accepted, true)
+  assert.equal(cache.has(key('target')), false)
+  assert.deepEqual(loadMatches(), [other])
+})
+
+test('存储接近容量上限时仅提醒一次，不删除或改写存档，空间恢复后可再次提醒', t => {
+  const { messages, cache, writes } = storageFixture(t)
+  saveMatches([newMatchRecord('safe', 1)])
+  writes.length = 0
+  let used = 89
+  uni.getStorageInfoSync = () => ({ keys: [...cache.keys()], currentSize: used, limitSize: 100 })
+  assert.equal(loadMatchCount(), 1)
+  assert.equal(messages.length, 0)
+  used = 90
+  assert.equal(loadMatchCount(), 1)
+  assert.equal(loadMatchCount(), 1)
+  assert.equal(messages.length, 1)
+  assert.match(messages[0], /备份/)
+  used = 50
+  loadMatchCount()
+  used = 98
+  assert.equal(loadMatchCount(), 1)
+  assert.equal(messages.length, 2)
+  assert.deepEqual(writes, [])
+})
+
+test('旧数组中的重复编号和自动编号碰撞，迁移前后均能逐局找回原内容', async t => {
+  const { loadMatchById } = await vite.ssrLoadModule('/src/adapters/storage.ts')
+  const { cache, index } = storageFixture(t)
+  const legacy = [
+    { name: '无编号' }, null, { name: '原有自动编号', id: 'legacy-0' },
+    { name: '第一局', id: 'same' }, { name: '第二局', id: 'same' },
+  ]
+  cache.set(MATCH_STORAGE_KEY, structuredClone(legacy))
+  const original = loadMatches()
+  assert.equal(new Set(original.map(row => row.id)).size, 4)
+  assert.equal(original[1].id, 'legacy-0')
+  assert.equal(original[2].id, 'same')
+  original.forEach(row => assert.deepEqual(loadMatchById(row.id), row))
+  assert.deepEqual(cache.get(MATCH_STORAGE_KEY), legacy)
+  updateMatch(newMatchRecord('next', 99))
+  assert.equal(cache.get(index).ids.length, 5)
+  assert.deepEqual(loadMatches().slice(1), original)
+  original.forEach(row => assert.deepEqual(loadMatchById(row.id), row))
+})
+
+test('新建提交索引失败只回滚新增键，重建索引不复活失败记录，再试可成功', t => {
+  const { cache, index, key } = storageFixture(t)
+  const first = newMatchRecord('first', 1000)
+  const next = newMatchRecord('second', 2000)
+  saveMatches([first])
+  const before = structuredClone(cache)
+  const set = uni.setStorageSync
+  uni.setStorageSync = (k, value) => {
+    if (k === index) throw new Error('index full')
+    set(k, value)
+  }
+  assert.throws(() => updateMatch(next), /index full/)
+  assert.deepEqual(cache, before)
+  cache.delete(index)
+  assert.deepEqual(loadMatches({ strict: true }), [first])
+  assert.equal(cache.has(key(next.id)), false)
+  uni.setStorageSync = set
+  updateMatch(next)
+  assert.deepEqual(loadMatches({ strict: true }), [next, first])
+})
+
+test('微信静默拒绝移除时恢复原索引，确认删除不会误报成功', t => {
+  const { cache, key } = storageFixture(t)
+  const rows = [newMatchRecord('kept', 1), newMatchRecord('target', 2)]
+  saveMatches(rows)
+  const remove = uni.removeStorageSync
+  uni.removeStorageSync = () => {}
+  assert.throws(() => deleteMatch('target', rows[1]))
+  assert.deepEqual(loadMatches(), rows)
+  assert.deepEqual(cache.get(key('target')), rows[1])
+  uni.removeStorageSync = remove
+  assert.equal(deleteMatch('target', rows[1]), true)
+  assert.deepEqual(loadMatches(), [rows[0]])
+})
+
+test('迁移中断且新旧存档共存时，同编号不同内容均保留，相同内容不复制', async t => {
+  const { loadMatchById } = await vite.ssrLoadModule('/src/adapters/storage.ts')
+  const { cache, index, key } = storageFixture(t)
+  const old = newMatchRecord('old', 1)
+  const another = newMatchRecord('another', 2)
+  const independent = { ...old, name: '已录分', startTime: 3, records: [{ ...emptyRound(), draw: true }] }
+  const unchanged = newMatchRecord('same', 4)
+  cache.set(MATCH_STORAGE_KEY, [old, unchanged])
+  cache.set(key('old'), independent)
+  cache.set(key('another'), another)
+  cache.set(key('same'), unchanged)
+  const initial = loadMatches()
+  assert.equal(loadMatchCount(), 4)
+  assert.deepEqual(loadMatchById('old'), independent)
+  const copy = initial.find(row => row.createdAt === 1 && !row.startTime)
+  assert.ok(copy && copy.id !== old.id)
+  assert.deepEqual(loadMatchById(copy.id), { ...old, id: copy.id })
+  const set = uni.setStorageSync
+  uni.setStorageSync = (k, value) => {
+    if (k === index) throw new Error('index full')
+    set(k, value)
+  }
+  const added = newMatchRecord('added', 5)
+  assert.throws(() => updateMatch(added), /index full/)
+  assert.deepEqual(loadMatches(), initial)
+  assert.deepEqual(cache.get(MATCH_STORAGE_KEY), [old, unchanged])
+  uni.setStorageSync = set
+  updateMatch(added)
+  assert.deepEqual(loadMatches(), [added, ...initial])
+  assert.deepEqual(cache.get(key('old')), independent)
+  assert.equal(cache.get(index).ids.length, 5)
+})
+
+test('批量保存只写变动的单局和一次索引，重复保存不写入', t => {
+  const { writes, index, key, cache } = storageFixture(t)
+  const rows = ['a', 'b', 'c', 'd'].map((id, i) => newMatchRecord(id, 100 + i))
+  saveMatches(rows)
+  assert.equal(writes.filter(k => k === index).length, 1)
+  writes.length = 0
+  const kept = [rows[0], { ...rows[3], name: '已修改' }]
+  saveMatches(kept)
+  assert.deepEqual(writes, [key('d'), index])
+  assert.deepEqual(loadMatches(), kept)
+  assert.equal(cache.has(key('b')), false)
+  assert.equal(cache.has(key('c')), false)
+  writes.length = 0
+  saveMatches(kept)
+  assert.deepEqual(writes, [])
 })
 
 test('独立存储迁移失败保留旧数组，修复后可以安全重试', (t) => {

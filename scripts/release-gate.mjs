@@ -10,8 +10,8 @@ const wechatide = process.env.WECHATIDE_COMMAND
   || (process.platform === 'win32' && existsSync('F:\\微信web开发者工具\\wechatide.cmd')
     ? 'F:\\微信web开发者工具\\wechatide.cmd' : 'wechatide')
 const originalScoreboard = 'src/pages/scoreboard/index.vue'
-// 四人手填处罚版本。按 Git 的 LF 文本校验，Windows 换行不改变校验结果。
-const frozenScoreboardSha256 = '3D67C30D7B2B5633198A4F06C998795507874A6850DBF4A22F7F777E039121BD'
+// 1.2.7 按 ID 读档，微信端仅在已完局的状态格显示成绩单入口。按 Git 的 LF 文本校验。
+const frozenScoreboardSha256 = '20F3BA0B4DE4FF23F7B59462F823FF97060F25605058E06CDEB3DE50D3772AEC'
 
 function run(label, command, args) {
   process.stdout.write(`\n[release-gate] ${label}\n`)
@@ -29,6 +29,7 @@ const steps = [
   ['room and cloud tests', npm, ['run', 'test:rooms']],
   ['history window tests', npm, ['run', 'test:history-window']],
   ['wechat update tests', npm, ['run', 'test:updates']],
+  ['match scorecard tests', npm, ['run', 'test:scorecard']],
   ['wechat build', npm, ['run', 'build:mp-weixin']],
   ['cloud history pressure normal', 'node', ['scripts/cloud-history-pressure.cjs', 'dist/build/mp-weixin', 'normal', '2000']],
   ['cloud history pressure long fields', 'node', ['scripts/cloud-history-pressure.cjs', 'dist/build/mp-weixin', 'long', '500']],

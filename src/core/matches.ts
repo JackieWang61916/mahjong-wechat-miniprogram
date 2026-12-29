@@ -1,4 +1,5 @@
 import { FAN_OPTIONS } from './fans'
+import { MINIMUM_FAN, validateFanSelection } from './fan-validation'
 import { penaltyFields, penaltyTotals, type RoundPenalty } from './penalties'
 export { penaltyFields } from './penalties'
 export { FAN_OPTIONS, FAN_GROUPS } from './fans'
@@ -7,7 +8,7 @@ export const WINDS = ['东', '南', '西', '北']
 const RANKS = ['一', '二', '三', '四']
 export const playerIndexes = [0, 1, 2, 3]
 export const ROUND_COUNT = 16
-export const MIN_FAN = 8
+export const MIN_FAN = MINIMUM_FAN
 export const roundLabels = Array.from({ length: ROUND_COUNT }, (_, index) =>
   `${WINDS[Math.floor(index / 4)]}风${WINDS[index % 4]}`)
 
@@ -81,8 +82,8 @@ export function startMatchRecord(match: MatchRecord, now: number): MatchRecord {
 export function toggleRoundFan(record: RoundRecord, id: number): RoundRecord {
   if (record.draw || !FAN_OPTIONS.some((option) => option.id === id)) return record
   const fanIds = record.fanIds.includes(id) ? record.fanIds.filter((value) => value !== id) : [...record.fanIds, id]
-  const sum = FAN_OPTIONS.reduce((total, option) => total + (fanIds.includes(option.id) ? option.fan : 0), 0)
-  return { ...record, fanIds, fan: Math.max(MIN_FAN, sum) }
+  // 仅在选择变化时自动算番。备注保留全部标签，结算和读档沿用操作者确认的番数。
+  return { ...record, fanIds, fan: validateFanSelection(fanIds).suggestedFan }
 }
 
 export function fanName(record: RoundRecord): string {

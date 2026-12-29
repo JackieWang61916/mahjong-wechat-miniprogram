@@ -9,6 +9,8 @@ import type { ArchiveSummary, PersonalMatchBackup, RoomActions } from '../../roo
 import { roomPagePath } from './page-path'
 import { adjustHistoryScrollAfterRemoval, projectHistoryWindow } from './history-window'
 import { penaltyLabel, signedPoints } from '../../components/penalty-labels'
+import { shareScorecard } from '../../scorecard/share'
+import { hasScorecard } from '../../scorecard/report'
 
 type HistoryPage = RoomActions['historyPage']['output']
 type MatchInfo = Omit<ArchiveSummary['match'], 'roundCount'>
@@ -17,6 +19,7 @@ const localMatches = shallowRef<MatchRecord[]>([])
 const selectingLocal = ref(false)
 const personal = shallowRef<PersonalMatchBackup[]>([])
 const archives = shallowRef<ArchiveSummary[]>([])
+const sharingRoom = ref('')
 const expanded = ref('')
 const selectingBackups = ref(false)
 const selectedBackups = shallowRef<PersonalMatchBackup[]>([])
@@ -457,9 +460,9 @@ function tapHistory({ target, currentTarget, mark }: HistoryTap) {
   const { action, id: targetId, index } = target.dataset || {}
   if (!action || !visible || saving.value || Number(currentTarget.dataset.revision) !== listRevision.value) return
   if (active.value === 'archive') {
-    if (action === 'hide' && targetId && archiveCardsAll.value.some((room) => room.roomId === targetId)) {
-      void hideArchive(targetId)
-    }
+    if (!targetId || !archiveCardsAll.value.some(room => room.roomId === targetId)) return
+    if (action === 'hide') void hideArchive(targetId)
+    else if (action === 'room-report') void shareArchive(targetId)
     return
   }
   const position = Number(index)
@@ -482,6 +485,10 @@ function tapHistory({ target, currentTarget, mark }: HistoryTap) {
     if (action === 'save') void renameBackup()
     if (action === 'cancel') cancelRename()
   } else if (action === 'detail') expanded.value = expanded.value === id ? '' : id
+  else if (action === 'report' && expanded.value === id) {
+    const generation = viewGeneration
+    void shareScorecard(backup.match, () => visible && generation === viewGeneration && expanded.value === id)
+  }
   else if (action === 'restore') void restoreMatch(backup.match)
   else if (action === 'rename') startRename(backup)
   else if (action === 'delete') void deleteBackups([backup])
@@ -580,6 +587,27 @@ async function deleteBackups(rows: PersonalMatchBackup[]) {
 
 function deleteSelection() {
   void deleteBackups(selectedBackups.value)
+}
+
+// 归档列表只有摘要。点击时沿用房间成员的查分权限，切页或移除后丢弃迟到的结果。
+async function shareArchive(roomId: string) {
+  if (sharingRoom.value) return
+  const generation = viewGeneration
+  const current = () => visible && generation === viewGeneration && archives.value.some(row => row.roomId === roomId)
+  sharingRoom.value = roomId
+  try {
+    const { snapshot } = await callRoom('get', { roomId })
+    if (!current()) return
+    if (snapshot?.roomId !== roomId || snapshot.status !== 'finished' || !hasScorecard(snapshot.match)) {
+      showMessage('未能读取已完局的比分，请刷新后重试')
+      return
+    }
+    await shareScorecard(snapshot.match, current)
+  } catch (error) {
+    if (current()) showMessage(getRoomMessage(error))
+  } finally {
+    sharingRoom.value = ''
+  }
 }
 
 async function hideArchive(roomId: string) {
@@ -780,6 +808,8 @@ async function restoreMatch(match: MatchRecord) {
                 <text>处罚</text><text v-for="(n, seat) in penalty.changes" :key="seat">{{ n }}</text>
               </view>
             </view>
+            <button v-if="hasScorecard(detail.match) && !selectingBackups && !renamingId" class="room-button compact scorecard-button"
+              :disabled="saving" data-action="report" :data-index="entry.index">成绩单</button>
           </view>
         </view>
         </template>
@@ -811,7 +841,12 @@ async function restoreMatch(match: MatchRecord) {
           <text v-if="!!entry.row.date" class="room-meta">对局日期 {{ entry.row.date }}</text>
           <text class="room-meta">结束于 {{ entry.row.time }}</text>
         </navigator>
-        <button class="room-button compact danger" :disabled="saving" data-action="hide" :data-id="entry.row.roomId">移出我的归档</button>
+        <view class="history-actions">
+          <button v-if="entry.row.rounds > 0" class="room-button compact scorecard-button"
+            :disabled="saving || !!sharingRoom" :loading="sharingRoom === entry.row.roomId"
+            data-action="room-report" :data-id="entry.row.roomId">成绩单</button>
+          <button class="room-button compact danger" :disabled="saving" data-action="hide" :data-id="entry.row.roomId">移出我的归档</button>
+        </view>
       </view>
       </template>
       <view class="history-window-spacer" :style="{ height: (archiveWindowActive ? archiveWindow.bottomHeight : 0) + 'px' }"></view>
@@ -833,6 +868,8 @@ async function restoreMatch(match: MatchRecord) {
 .history-window-spacer { display: block; width: 100%; pointer-events: none; }
 .history-name { color: var(--ui-ink); font-size: 28rpx; font-weight: 700; overflow-wrap: anywhere; }
 .history-actions { display: flex; flex-wrap: wrap; gap: 10rpx; margin-top: 6rpx; }
+.history-actions .scorecard-button, .history-scores .scorecard-button { background: var(--ui-accent-soft); color: var(--ui-accent); }
+.history-scores .scorecard-button { width: 100%; border-radius: 0; }
 .history-card > .room-button { justify-self: start; margin-top: 6rpx; }
 .archive-link { display: grid; gap: 6rpx; }
 .archive-link:active { background: var(--ui-accent-soft); }

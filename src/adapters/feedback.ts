@@ -10,7 +10,7 @@ export function confirmFanSelection(): Promise<boolean> {
   return new Promise((resolve) => {
     uni.showModal({
       title: '番种提示',
-      content: '当前番种与已选番种存在重复计分关系，是否继续选择？',
+      content: '当前番种与已选番种存在重复计分关系。继续选择会保留标签，自动算番时不重复加番。',
       confirmText: '继续选择',
       cancelText: '取消',
       success: ({ confirm }) => resolve(confirm),

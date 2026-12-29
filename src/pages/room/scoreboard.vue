@@ -19,6 +19,8 @@ import { callRoom, getRoomMessage, makeOperationId, RoomError } from '../../room
 import { prepareRoomRound, roomRoundDraftKey, type RoundOutcome } from '../../room/scoring'
 import { loadRoomDraft, saveRoomDraft, type RoomScoreDraft } from '../../room/scoring-drafts'
 import { useRoom } from '../../room/useRoom'
+import { hasScorecard } from '../../scorecard/report'
+import { shareScorecard } from '../../scorecard/share'
 
 const roomId = ref('')
 const { snapshot, connection, errorMessage, apply, refresh } = useRoom(roomId)
@@ -345,7 +347,9 @@ function toRooms() {
         <view class="info-row">
           <view class="info-label fit-cell"><text class="fit-text">{{ tr('每圈座位', 'Rotation') }}</text></view>
           <view v-for="order in seatOrder" :key="order">{{ order }}</view>
-          <text class="info-status">{{ snapshot?.status === 'finished' ? tr('已结束', 'Finished') : tr('进行中', 'In play') }}</text>
+          <button v-if="snapshot?.status === 'finished' && hasScorecard(match)"
+            class="row-button scorecard-button" @tap="shareScorecard(match)">{{ tr('成绩单', 'Results') }}</button>
+          <text v-else class="info-status">{{ snapshot?.status === 'finished' ? tr('已结束', 'Finished') : tr('进行中', 'In play') }}</text>
         </view>
 
         <view class="score-header">
@@ -600,6 +604,7 @@ function toRooms() {
 .remark-cell { color: #0f766e; font-weight: 700; }
 .short-remark { --fit-max: 13px; }
 .row-button { display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.scorecard-button { color: var(--ui-accent); text-decoration: underline; }
 .score-entry-label { font-size: 14px; }
 .match-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; }
 .save-match { box-sizing: border-box; flex: 0 0 auto; height: 32px; margin: 0; padding: 0 10px; border: 1px solid #c9c9c9; border-radius: 7px; background: rgba(255,255,255,.72); color: #121212; font-size: 13px; font-weight: 700; line-height: 30px; }

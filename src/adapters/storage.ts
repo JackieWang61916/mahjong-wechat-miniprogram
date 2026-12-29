@@ -100,60 +100,58 @@ function hasStorageKey(key: string): boolean {
 }
 
 function readIndependentIndex(key: string | undefined): string[] | undefined {
-  if (!independentStorageAvailable(key)) return
+  if (key === undefined || typeof uni.getStorageInfoSync !== 'function') return
   const { indexKey } = matchStorageLayout(key)
   const saved = readStorageValue(indexKey)
-  if (saved == null || saved === '') return
-  if (Array.isArray(saved) && saved.every((id) => typeof id === 'string' && id.length > 0)) {
-    if (new Set(saved).size !== saved.length) throw new Error('Invalid match index')
-    return [...saved]
-  }
-  if (isStoredIndex(saved)) {
-    const ids = [...saved.ids]
-    if (new Set(ids).size !== ids.length) throw new Error('Invalid match index')
-    if (saved.checksum === indexChecksum(ids)) return ids
-    const rebuilt = rebuildIndependentIndex(key)
-    if (rebuilt) {
+  if (Array.isArray(saved) && saved.every(id => typeof id === 'string' && id.length > 0)
+    && new Set(saved).size === saved.length) return [...saved]
+  if (isStoredIndex(saved) && saved.checksum === indexChecksum(saved.ids)
+    && new Set(saved.ids).size === saved.ids.length) return [...saved.ids]
+
+  // 只在索引异常时枚举本环境的独立键。迁移未提交前，旧数组仍是完整来源。
+  const { keys } = uni.getStorageInfoSync()
+  if (keys.includes(key)) return
+  const rebuilt = rebuildIndependentIndex(key, keys)
+  if (rebuilt.length) {
+    try {
       writeIndependentIndex(key, rebuilt)
-      return rebuilt
+    } catch {
+      // 即使空间不足，仍能用恢复出的列表查看本机对局。下次访问再尝试持久化。
     }
-    throw new Error('Corrupt match index')
+    return rebuilt
   }
-  // Some test doubles return the legacy value for every key. Treat that as an
-  // absent index when the index key itself is not registered.
-  if (!hasStorageKey(indexKey)) return
-  throw new Error('Invalid match index')
+  if (keys.includes(indexKey)) throw new Error('Invalid match index')
 }
 
-function rebuildIndependentIndex(key: string): string[] | undefined {
+function rebuildIndependentIndex(key: string, keys: string[]): string[] {
   const prefix = `${key}${MATCH_RECORD_SUFFIX}`
-  let keys: string[] = []
-  try {
-    keys = (uni.getStorageInfoSync?.()?.keys ?? []).filter((item) => item.startsWith(prefix))
-  } catch {
-    return
-  }
-  const records: Array<{ id: string; value: StoredMatch }> = []
+  const records: Array<{ id: string; createdAt: number }> = []
   for (const recordKey of keys) {
-    const id = decodeURIComponent(recordKey.slice(prefix.length))
-    const value = readStorageValue(recordKey)
-    if (!isStoredMatch(value)) return
-    records.push({ id, value })
+    if (!recordKey.startsWith(prefix)) continue
+    let id: string
+    try {
+      id = decodeURIComponent(recordKey.slice(prefix.length))
+    } catch {
+      continue
+    }
+    if (!id || prefix + encodeURIComponent(id) !== recordKey) continue
+    let createdAt = 0
+    try {
+      createdAt = readIndependentRecord(key, id).createdAt
+    } catch {
+      // 暂时读不到内容的键也保留，避免一次异常令它永久失去索引。
+    }
+    records.push({ id, createdAt })
   }
-  return records
-    .sort((left, right) => Number((right.value as { createdAt?: unknown }).createdAt ?? 0)
-      - Number((left.value as { createdAt?: unknown }).createdAt ?? 0)
-      || left.id.localeCompare(right.id))
-    .map(({ id }) => id)
+  return records.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id)).map(({ id }) => id)
 }
 
-function readIndependentRecords(key: string, ids: string[]): StoredMatch[] {
-  const { recordKey } = matchStorageLayout(key)
-  return ids.map((id) => {
-    const value = readStorageValue(recordKey(id))
-    if (!isStoredMatch(value)) throw new Error('Missing match record')
-    return value
-  })
+function readIndependentRecord(key: string, id: string): MatchRecord {
+  const value = readStorageValue(matchStorageLayout(key).recordKey(id))
+  if (!isStoredMatch(value) || value.id !== id) throw new Error('Missing or mismatched match record')
+  const match = readMatchRecord(value, id)
+  if (!match) throw new Error('Invalid match record')
+  return match
 }
 
 // Same top-level acceptance rule as readMatchRecord, without reading any rounds.
@@ -200,45 +198,124 @@ function writeIndependentIndex(key: string, ids: string[]): void {
 }
 
 function removeIndependentRecord(key: string, id: string): void {
-  if (typeof uni.removeStorageSync === 'function') uni.removeStorageSync(matchStorageLayout(key).recordKey(id))
+  const target = matchStorageLayout(key).recordKey(id)
+  uni.removeStorageSync(target)
+  if (uni.getStorageInfoSync().keys.includes(target)) throw new Error('Match deletion was not confirmed')
 }
 
-function legacyMatchesForEdit(key: string | undefined): StoredMatch[] {
+function legacyRecords(key: string | undefined): StoredMatch[] {
+  const values = storedMatches(key)
+  // 先保留所有真实编号，再给缺号、重号的旧局分配稳定编号，避免迁移时覆盖另一局。
+  const reserved = new Set(values.filter(isStoredMatch).map(row => row.id))
+  const used = new Set<string>()
   const matches: StoredMatch[] = []
-  storedMatches(key).forEach((value, index) => {
+  values.forEach((value, index) => {
     if (!isStoredMatch(value)) return
-    // Pin fallback IDs before filtering or inserting changes the original positions.
-    matches.push(typeof value.id === 'string' && value.id ? value : { ...value, id: `legacy-${index}` })
+    if (typeof value.id === 'string' && value.id && !used.has(value.id)) {
+      used.add(value.id)
+      matches.push(value)
+      return
+    }
+    let id = `legacy-${index}`
+    let suffix = 0
+    while (reserved.has(id) || used.has(id)) id = `legacy-${index}-${++suffix}`
+    used.add(id)
+    matches.push({ ...value, id })
   })
-  return matches
+  if (!key || !uni.getStorageInfoSync) return matches
+  const { keys } = uni.getStorageInfoSync()
+  if (!keys.includes(key)) return matches
+
+  // 中断的迁移可能同时留下旧数组和部分单局键。相同内容复用原键，
+  // 若独立记录已有新比分，则给旧副本稳定编号。再次中断时仍能认出该副本。
+  const independent = new Map<string, StoredMatch>()
+  const { recordKey } = matchStorageLayout(key)
+  for (const id of rebuildIndependentIndex(key, keys)) {
+    const raw = readStorageValue(recordKey(id))
+    if (!isStoredMatch(raw) || raw.id !== id) throw new Error('Invalid migration record')
+    independent.set(id, raw)
+  }
+  if (!independent.size) return matches
+  for (const [index, row] of matches.entries()) {
+    let id = String(row.id)
+    if (independent.has(id) && !sameValue(independent.get(id), row)) {
+      let suffix = 0
+      do {
+        id = `legacy-copy-${index}-${++suffix}`
+      } while (used.has(id) || (independent.has(id) && !sameValue(independent.get(id), { ...row, id })))
+      used.add(id)
+      matches[index] = { ...row, id }
+    }
+    independent.delete(id)
+  }
+  return [...independent.values(), ...matches]
 }
 
-function migrateLegacy(key: string, records: StoredMatch[]): StoredMatch[] {
+function migrateLegacy(key: string, records: StoredMatch[]): string[] {
   const ids = records.map((record) => String(record.id))
-  records.forEach((record) => writeIndependentRecord(key, record))
+  const { recordKey } = matchStorageLayout(key)
+  const present = new Set(uni.getStorageInfoSync().keys)
+  records.forEach((record, index) => {
+    const target = recordKey(ids[index])
+    if (!present.has(target)) writeIndependentRecord(key, record)
+    else if (!sameValue(readStorageValue(target), record)) throw new Error('Match changed during migration')
+  })
   // The index is the commit point. The legacy array stays in place if any
   // record or index write fails, so the next attempt can safely retry.
   writeIndependentIndex(key, ids)
   if (typeof uni.removeStorageSync === 'function') uni.removeStorageSync(key)
-  return records
+  return ids
 }
 
-function matchesForEdit(key: string | undefined): StoredMatch[] {
-  if (!independentStorageAvailable(key)) return legacyMatchesForEdit(key)
+type EditableHistory = { key: string; ids: string[] } | { key: string | undefined; records: StoredMatch[] }
+
+function historyForEdit(key: string | undefined): EditableHistory {
   const ids = readIndependentIndex(key)
-  if (ids) return readIndependentRecords(key, ids)
-  return migrateLegacy(key, legacyMatchesForEdit(key))
+  if (key && ids) return { key, ids }
+  const records = legacyRecords(key)
+  if (!independentStorageAvailable(key)) return { key, records }
+  if (!records.length && !hasStorageKey(key)) return { key, ids: [] }
+  return { key, ids: migrateLegacy(key, records) }
 }
 
 function reportReadError() {
   showMessage(tr('暂时无法读取历史对局，请重试', 'Could not read match history. Try again.'))
 }
 
+const warnedAboutSpace = new Set<string>()
+
+// 仅在首页读取存档数量时检查，录分时不枚举所有键，也不弹出容量提示。
+function homeStorageKeys(key: string | undefined) {
+  if (!key) return
+  try {
+    const info = uni.getStorageInfoSync?.()
+    if (!info) return
+    if (info.limitSize > 0 && info.currentSize >= 0) {
+      if (info.currentSize < info.limitSize * 0.9) warnedAboutSpace.delete(key)
+      else if (!warnedAboutSpace.has(key)) {
+        warnedAboutSpace.add(key)
+        showMessage(tr('本机存储空间将满，请及时备份对局', 'Storage almost full. Back up your matches.'))
+      }
+    }
+    return new Set(info.keys)
+  } catch {
+    // 容量查询失败不影响已有索引的读取。
+  }
+}
+
 export function loadMatchCount(): number {
   try {
     const key = matchStorageKey()
     const ids = readIndependentIndex(key)
-    if (ids) return ids.length
+    const present = homeStorageKeys(key)
+    if (key && ids) {
+      if (!present) return ids.length
+      const { recordKey } = matchStorageLayout(key)
+      return ids.filter(id => present.has(recordKey(id))).length
+    }
+    if (key && present?.has(key) && [...present].some(k => k.startsWith(key + MATCH_RECORD_SUFFIX))) {
+      return legacyRecords(key).length
+    }
     let count = 0
     for (const value of storedMatches(key)) {
       if (isStoredMatch(value)) count++
@@ -250,16 +327,69 @@ export function loadMatchCount(): number {
   }
 }
 
-export function loadMatches(options?: { strict: boolean }): MatchRecord[] {
-  const matches: MatchRecord[] = []
+export function loadMatchById(id: string): MatchRecord | undefined {
+  if (!id) return
   try {
     const key = matchStorageKey()
     const ids = readIndependentIndex(key)
-    const values = ids ? readIndependentRecords(key as string, ids) : storedMatches(key)
-    values.forEach((value, index) => {
-      const record = readMatchRecord(value, `legacy-${index}`)
-      if (record) matches.push(record)
-    })
+    if (key && ids) {
+      if (!ids.includes(id)) return
+      return readIndependentRecord(key, id)
+    }
+    const record = legacyRecords(key).find(item => item.id === id)
+    return readMatchRecord(record, id)
+  } catch {
+    // 计分页找不到记录时按原流程回到首页提示，不能凭空创建一局。
+    return
+  }
+}
+
+// 逐局解析，进入计分页时可在找到第一局进行中的记录后停止读取。
+function visitMatches(visit: (match: MatchRecord) => boolean, strict = false) {
+  const key = matchStorageKey()
+  const ids = readIndependentIndex(key)
+  const legacy = ids ? [] : legacyRecords(key)
+  let incomplete = false
+  let readable = false
+  for (let i = 0; i < (ids ?? legacy).length; i++) {
+    let record: MatchRecord | undefined
+    try {
+      record = key && ids ? readIndependentRecord(key, ids[i]) : readMatchRecord(legacy[i], `legacy-${i}`)
+    } catch (error) {
+      if (strict) throw error
+      incomplete = true
+      continue
+    }
+    if (!record) continue
+    readable = true
+    if (visit(record)) break
+  }
+  if (incomplete && !readable) throw new Error('Match history unavailable')
+  if (incomplete) showMessage(tr('部分对局暂时无法读取，已保留原存档', 'Some matches are unreadable. Original data kept.'))
+}
+
+export function resumableMatchId(): string | undefined {
+  let first: string | undefined
+  let unfinished: string | undefined
+  let active: string | undefined
+  visitMatches(match => {
+    first ??= match.id
+    if (!match.endTime) {
+      unfinished ??= match.id
+      if (match.startTime > 0) active = match.id
+    }
+    return !!active
+  })
+  return active ?? unfinished ?? first
+}
+
+export function loadMatches(options?: { strict: boolean }): MatchRecord[] {
+  const matches: MatchRecord[] = []
+  try {
+    visitMatches(match => {
+      matches.push(match)
+      return false
+    }, options?.strict)
   } catch (error) {
     // Only the two local display pages can safely handle an empty result.
     // A restore or a new match must never assume a failed read means no history.
@@ -274,28 +404,10 @@ export function loadMatches(options?: { strict: boolean }): MatchRecord[] {
   return matches
 }
 
-function writeMatches(key: string | undefined, records: StoredMatch[], changedIndex?: number): void {
+function writeArray(key: string | undefined, records: StoredMatch[], changedIndex?: number): void {
   if (key === undefined) {
     // Simulator matches last only until the current app runtime is restarted.
     simulatorMatches = records
-    return
-  }
-  if (independentStorageAvailable(key)) {
-    const previous = matchesForEdit(key)
-    const previousIds = previous.map((record) => String(record.id))
-    const ids = records.map((record) => {
-      if (typeof record.id !== 'string' || !record.id) throw new Error('Missing match ID')
-      return record.id
-    })
-    const removedIds = previousIds.filter((id) => !ids.includes(id))
-    const changedRecord = changedIndex !== undefined ? records[changedIndex] : undefined
-    const addedIds = ids.filter((id) => !previousIds.includes(id))
-    const recordsToWrite = changedRecord && (addedIds.length > 0 || removedIds.length === 0)
-      ? [changedRecord]
-      : changedIndex === undefined && removedIds.length > 0 && addedIds.length === 0 ? [] : records
-    recordsToWrite.forEach((record) => writeIndependentRecord(key, record))
-    writeIndependentIndex(key, ids)
-    removedIds.forEach((id) => removeIndependentRecord(key, id))
     return
   }
   uni.setStorageSync(key, records)
@@ -308,7 +420,25 @@ function writeMatches(key: string | undefined, records: StoredMatch[], changedIn
 }
 
 export function saveMatches(matches: MatchRecord[]): void {
-  writeMatches(matchStorageKey(), JSON.parse(JSON.stringify(matches)))
+  const records: MatchRecord[] = JSON.parse(JSON.stringify(matches))
+  const ids = records.map(row => row.id)
+  const keep = new Set(ids)
+  if (keep.size !== ids.length || ids.some(id => !id)) throw new Error('Invalid match IDs')
+  const history = historyForEdit(matchStorageKey())
+  if ('records' in history) return writeArray(history.key, records)
+  const previous = new Set(history.ids)
+  const { recordKey } = matchStorageLayout(history.key)
+  const present = new Set(uni.getStorageInfoSync().keys)
+  const changes = records.filter(record => {
+    if (previous.has(record.id)) return !sameValue(readIndependentRecord(history.key, record.id), record)
+    if (present.has(recordKey(record.id))) throw new Error('Unindexed match ID')
+    return true
+  })
+  changes.forEach(record => writeIndependentRecord(history.key, record))
+  if (!sameValue(ids, history.ids)) writeIndependentIndex(history.key, ids)
+  for (const id of history.ids) {
+    if (!keep.has(id)) removeIndependentRecord(history.key, id)
+  }
 }
 
 export function createMatch(): MatchRecord {
@@ -322,40 +452,83 @@ export interface MatchLaunch {
 
 export function prepareNewMatch(retry?: MatchLaunch): MatchLaunch {
   const key = matchStorageKey()
-  const matches = matchesForEdit(key)
-  if (retry && retry.key === key) {
-    const previous = matches.find((item) => item.id === retry.match.id)
-    if (sameValue(previous, retry.match)) return retry
-  }
+  if (retry && retry.key === key && sameValue(loadMatchById(retry.match.id), retry.match)) return retry
   const match = emptyMatch()
-  matches.unshift(match)
-  writeMatches(key, matches, 0)
+  putMatch(historyForEdit(key), match, true)
   // Keep the simulator's saved copy independent from the returned editable object.
   return { key, match: { ...match, names: [...match.names], records: [] } }
 }
 
 export function updateMatch(match: MatchRecord): void {
   if (!match.id) throw new Error('Missing match ID')
-  const key = matchStorageKey()
-  const matches = matchesForEdit(key)
-  const index = matches.findIndex((item) => item.id === match.id)
   const snapshot: MatchRecord = JSON.parse(JSON.stringify(match))
-  if (index >= 0) matches[index] = snapshot
-  else matches.unshift(snapshot)
-  writeMatches(key, matches, index >= 0 ? index : 0)
+  putMatch(historyForEdit(matchStorageKey()), snapshot, false)
+}
+
+function putMatch(history: EditableHistory, snapshot: MatchRecord, create: boolean) {
+  const { id } = snapshot
+  if ('ids' in history) {
+    const { key, ids } = history
+    if (ids.includes(id)) {
+      if (create) throw new Error('Duplicate match ID')
+      // 已有对局只改自己的记录。先核对目标，写后读回确认，不重写索引。
+      readIndependentRecord(key, id)
+      writeIndependentRecord(key, snapshot)
+      return
+    }
+    const { recordKey, indexKey } = matchStorageLayout(key)
+    const target = recordKey(id)
+    if (uni.getStorageInfoSync().keys.includes(target)) throw new Error('Unindexed match ID')
+    try {
+      writeIndependentRecord(key, snapshot)
+      writeIndependentIndex(key, [id, ...ids])
+    } catch (error) {
+      // 索引可能已经落盘而读回超时。只有确定尚未提交，且本次临时记录没变，才移除它。
+      const saved = readStorageValue(indexKey)
+      const current = isStoredIndex(saved) ? saved.ids : saved
+      const uncommitted = Array.isArray(current) ? !current.includes(id) : !uni.getStorageInfoSync().keys.includes(indexKey)
+      if (uncommitted && sameValue(readStorageValue(target), snapshot)) {
+        uni.removeStorageSync?.(target)
+      }
+      throw error
+    }
+    return
+  }
+  const { key, records } = history
+  const index = records.findIndex(item => item.id === id)
+  if (create && index >= 0) throw new Error('Duplicate match ID')
+  if (index >= 0) records[index] = snapshot
+  else records.unshift(snapshot)
+  writeArray(key, records, Math.max(index, 0))
 }
 
 export function discardUnopenedMatch({ key, match }: MatchLaunch): void {
   if (key !== matchStorageKey()) return
-  const matches = matchesForEdit(key)
+  const history = historyForEdit(key)
   // A late navigation failure must never erase a game that has since been edited.
-  if (matches[0]?.id !== match.id || !sameValue(matches[0], match)) return
-  writeMatches(key, matches.slice(1))
+  const firstId = 'ids' in history ? history.ids[0] : history.records[0]?.id
+  if (firstId !== match.id || !sameValue(loadMatchById(match.id), match)) return
+  removeMatch(history, match.id)
 }
 
-export function deleteMatch(id: string): void {
-  const key = matchStorageKey()
-  writeMatches(key, matchesForEdit(key).filter((match) => match.id !== id))
+export function deleteMatch(id: string, expected?: MatchRecord): boolean {
+  // 弹窗期间用户可能已切页或更改对局，须核对当前内容。
+  if (expected && !sameValue(loadMatchById(id), expected)) return false
+  removeMatch(historyForEdit(matchStorageKey()), id)
+  return true
+}
+
+function removeMatch(history: EditableHistory, id: string) {
+  if ('records' in history) return writeArray(history.key, history.records.filter(row => row.id !== id))
+  const { key, ids } = history
+  if (!ids.includes(id)) return
+  writeIndependentIndex(key, ids.filter(item => item !== id))
+  try {
+    removeIndependentRecord(key, id)
+  } catch (error) {
+    if (hasStorageKey(matchStorageLayout(key).recordKey(id))) writeIndependentIndex(key, ids)
+    throw error
+  }
 }
 
 export function loadNavCollapsed(): boolean {

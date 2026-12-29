@@ -14,10 +14,14 @@ import {
 } from '../../core/matches'
 import { confirmFanSelection, hideKeyboard, observeInputViewport, showMessage } from '../../adapters/feedback'
 import { getAppShareMessage, goHome, setPageTitle } from '../../adapters/navigation'
-import { loadMatches, updateMatch } from '../../adapters/storage'
+import { loadMatchById, updateMatch } from '../../adapters/storage'
 import { useLanguage } from '../../adapters/language'
 import { fanLabel } from '../../core/fan-labels'
 import { fanSelectionConflict } from '../../core/fan-validation'
+// #ifdef MP-WEIXIN
+import { hasScorecard } from '../../scorecard/report'
+import { shareScorecard } from '../../scorecard/share'
+// #endif
 
 const { language, tr } = useLanguage()
 // #ifdef MP-WEIXIN
@@ -92,7 +96,7 @@ function translateError(message: string, fallback: string) {
 
 onLoad((options) => { matchId = options?.id ? decodeURIComponent(options.id) : '' })
 onShow(() => {
-  const saved = loadMatches().find((match) => match.id === matchId)
+  const saved = loadMatchById(matchId)
   if (!saved) return goHome()
   state.value = saved
   const title = tr('赛事计分', 'Match Score')
@@ -293,7 +297,10 @@ function saveScoreRecord() {
         <view class="info-row">
           <view class="info-label fit-cell"><text class="fit-text">{{ tr('每圈座位', 'Rotation') }}</text></view>
           <view v-for="order in seatOrder" :key="order">{{ order }}</view>
-          <button v-if="!isStarted" class="info-action start-action" :disabled="!namesReady" @tap="startMatch">{{ tr('开始', 'Start') }}</button>
+          <button v-if="!isStarted && !isFinished" class="info-action start-action" :disabled="!namesReady" @tap="startMatch">{{ tr('开始', 'Start') }}</button>
+          <!-- #ifdef MP-WEIXIN -->
+          <button v-else-if="hasScorecard(state)" class="info-action start-action scorecard-button" @tap="shareScorecard(state)">{{ tr('成绩单', 'Results') }}</button>
+          <!-- #endif -->
           <text v-else class="info-status">{{ isFinished ? tr('已结束', 'Finished') : tr('进行中', 'In play') }}</text>
         </view>
 

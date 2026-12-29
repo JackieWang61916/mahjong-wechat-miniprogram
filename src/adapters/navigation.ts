@@ -1,7 +1,7 @@
 import type { Ref } from 'vue'
 import { showMessage } from './feedback'
 import { tr } from './language'
-import { discardUnopenedMatch, loadMatches, prepareNewMatch, type MatchLaunch } from './storage'
+import { discardUnopenedMatch, prepareNewMatch, resumableMatchId, type MatchLaunch } from './storage'
 
 const routes = {
   home: 'pages/index/index',
@@ -193,11 +193,8 @@ export function openSection(section: Section) {
   }
   if (section === 'score') {
     try {
-      const matches = loadMatches({ strict: true })
-      const match = matches.find((item) => item.startTime > 0 && !item.endTime)
-        || matches.find((item) => !item.endTime)
-        || matches[0]
-      if (match) openMatch(match.id)
+      const id = resumableMatchId()
+      if (id) openMatch(id)
       else openNewMatch()
     } catch {
       showMessage(tr('无法打开对局，请重试', 'Could not open the match. Try again.'))

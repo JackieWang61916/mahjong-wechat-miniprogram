@@ -250,7 +250,7 @@ test('当前版本以微信正式包为准，体验版、开发版、空值和�
   const { miniProgramVersion } = await vite.ssrLoadModule('/src/adapters/wechat-update.ts')
   t.after(() => { delete globalThis.uni })
   globalThis.uni = {}
-  const fallback = '1.2.6'
+  const fallback = '1.2.7'
   assert.equal(miniProgramVersion(fallback), fallback)
   for (const envVersion of ['develop', 'trial', 'release']) {
     uni.getAccountInfoSync = () => ({ miniProgram: { envVersion, version: ' 2.3.0 ' } })

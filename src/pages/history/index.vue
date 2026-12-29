@@ -3,10 +3,15 @@ import { shallowRef, watch } from 'vue'
 import { onHide, onReachBottom, onShareAppMessage, onShow, onUnload } from '@dcloudio/uni-app'
 import BottomNav from '../../components/BottomNav.vue'
 import { getAppShareMessage, openMatch } from '../../adapters/navigation'
-import { loadMatches, deleteMatch } from '../../adapters/storage'
+import { loadMatches } from '../../adapters/storage'
+import { confirmHistoryDeletion } from './delete-match'
 import { showMessage } from '../../adapters/feedback'
 import { useLanguage } from '../../adapters/language'
 import { formatMatchName, formatTimestamp, rankedPlayers, type MatchRecord } from '../../core/matches'
+// #ifdef MP-WEIXIN
+import { hasScorecard } from '../../scorecard/report'
+import { shareScorecard } from '../../scorecard/share'
+// #endif
 
 const { tr, language } = useLanguage()
 // #ifdef MP-WEIXIN
@@ -27,6 +32,9 @@ function card(match: MatchRecord) {
   return {
     id: match.id,
     finished: Boolean(match.endTime),
+    // #ifdef MP-WEIXIN
+    shareable: hasScorecard(match),
+    // #endif
     time: historyTime(match),
     players: rankedPlayers(match).map(player => ({
       score: player.score,
@@ -44,13 +52,13 @@ let shown = 0
 let visible = false
 let revision = 0
 
-// 按 UTF-16 长度估算传输量，预留四席分数、标签和路径开销。ID 同时用于键和两个按钮。
+// 按 UTF-16 长度估算传输量，预留四席分数、标签和路径开销。ID 用于键和最多三个按钮。
 function batchLength(start: number, limit = maxBatch) {
   let budget = 512 * 1024
   const end = Math.min(start + limit, saved.length)
   for (let i = start; i < end; i++) {
     const { id, name, names } = saved[i]
-    const length = 3 * id.length + name.length + names.reduce((n, s) => n + s.length, 0)
+    const length = 4 * id.length + name.length + names.reduce((n, s) => n + s.length, 0)
     budget -= 280 + length * 3
     if (budget < 0) return Math.max(1, i - start)
   }
@@ -109,18 +117,24 @@ onReachBottom(() => {
 
 // 只在列表注册一次事件，避免重排后旧行的闭包留在页面上。
 type MatchTap = {
-  target?: { dataset?: { open?: string, remove?: string } }
+  target?: { dataset?: { open?: string, remove?: string, report?: string } }
   currentTarget?: { dataset?: { revision?: string | number } }
 }
-function onMatchTap(event: MatchTap) {
+async function onMatchTap(event: MatchTap) {
   if (!visible || Number(event.currentTarget?.dataset?.revision) !== revision) return
-  const { open, remove } = event.target?.dataset ?? {}
-  const id = open || remove
+  const { open, remove, report } = event.target?.dataset ?? {}
+  const id = open || remove || report
   if (!id || !batches.value.some(rows => rows.some(row => row.id === id))) return
   if (open) return openMatch(id)
+  const target = saved.find(row => row.id === id)
+  if (!target) return
+  const atTap = revision
+  // #ifdef MP-WEIXIN
+  if (report) return shareScorecard(target, () => visible && revision === atTap)
+  // #endif
+  if (!remove) return
   try {
-    deleteMatch(id)
-    refresh(id)
+    if (await confirmHistoryDeletion(target, () => visible && revision === atTap)) refresh(id)
   } catch {
     showMessage(tr('删除失败，请重试', 'Could not delete the match. Try again.'))
   }
@@ -139,6 +153,9 @@ function onMatchTap(event: MatchTap) {
             </view>
             <view class="match-actions">
               <button class="small-button" hover-class="open-pressed" :data-open="match.id">{{ match.finished ? tr('查看', 'View') : tr('继续', 'Continue') }}</button>
+              <!-- #ifdef MP-WEIXIN -->
+              <button v-if="match.shareable" class="small-button scorecard-button" :data-report="match.id">{{ tr('成绩单', 'Results') }}</button>
+              <!-- #endif -->
               <button class="delete-button" hover-class="delete-pressed" :data-remove="match.id">{{ tr('删除', 'Delete') }}</button>
             </view>
           </view>
@@ -197,6 +214,9 @@ function onMatchTap(event: MatchTap) {
 .player-score { font-weight: 650; overflow-wrap: anywhere; }
 .small-button, .delete-button { display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 54rpx; min-width: 92rpx; margin: 0; padding: 9rpx 18rpx; border-radius: 8rpx; font-size: 19rpx; font-weight: 600; line-height: 1.3; }
 .small-button { color: #fff; background: #30343a; border: 1px solid #30343a; }
+/* #ifdef MP-WEIXIN */
+.scorecard-button { color: var(--ui-accent); background: var(--ui-accent-soft); border-color: transparent; }
+/* #endif */
 .delete-button { color: #51565d; background: #fff; border: 1px solid #c8ccd1; }
 .open-pressed { background: #111418; border-color: #111418; }
 .delete-pressed { background: #eef0f2; border-color: #93989f; }

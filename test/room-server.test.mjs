@@ -4,6 +4,7 @@ import { after, test } from 'node:test'
 import { createServer } from 'vite'
 import { createCloudRepository } from '../cloudfunctions/mahjongRoom/repository.cjs'
 import { createRoomService } from '../cloudfunctions/mahjongRoom/service.cjs'
+import { referencePairs } from './mcr-reference.mjs'
 
 const vite = await createServer({
   configFile: false,
@@ -445,13 +446,41 @@ test('四人同步手填处罚，重试不重复扣分，校验越权、停和�
   assert.deepEqual(rules.scoreSummary(archive.match.records).totals,[-83,42,-78,2])
 })
 
+test('核对表 73 项以两种顺序按基准番数录分，房间服务不拒绝，四人回读一致', async () => {
+  const { prepareRoomRound } = await vite.ssrLoadModule('/src/room/scoring.ts')
+  let submissions = 0
+  for (const { parent, child, total } of referencePairs) {
+    const { call, playing } = fixture()
+    let state = await playing()
+    for (const ids of [[parent, child], [child, parent]]) {
+      const fan = Math.max(8, total)
+      const draft = prepareRoomRound('discard', {
+        winner: 0, discarder: 1, fanIds: ids, fan, adjustments: [0, 0, 0, 0],
+      })
+      const { roomId, version } = state
+      state = await call('host-secret', 'record', {
+        roomId, index: 0, draft, expectedVersion: version, operationId: 'ref-' + (++submissions),
+      })
+      assert.deepEqual(state.match.records, [draft])
+      for (const account of ['host-secret', 'south-secret', 'west-secret', 'north-secret']) {
+        const { snapshot } = await call(account, 'get', { roomId })
+        assert.equal(snapshot.version, state.version)
+        assert.deepEqual(rules.scoreSummary(snapshot.match.records).totals, [24 + fan, -8 - fan, -8, -8])
+      }
+    }
+  }
+  assert.equal(submissions, 146)
+})
+
 test('房主录分后四个成员同步看到同一不计番合计和版本', async () => {
   const { call, playing } = fixture()
   const initial = await playing()
+  const draft = [1, 38, 48].reduce(rules.toggleRoundFan, { ...rules.emptyRound(), winner: 1, discarder: 3 })
+  assert.equal(draft.fan, 88)
   const recorded = await call('host-secret', 'record', {
     roomId: initial.roomId,
     index: 0,
-    draft: { ...rules.emptyRound(), fan: 88, winner: 1, discarder: 3, fanIds: [1, 38, 48] },
+    draft,
     expectedVersion: initial.version,
     operationId: 'official-not-counted-sync',
   })
@@ -471,6 +500,16 @@ test('房主录分后四个成员同步看到同一不计番合计和版本', as
   }
   for (const openId of ['host-secret', 'south-secret', 'west-secret', 'north-secret']) {
     assert.deepEqual(await call(openId, 'get', { roomId: initial.roomId, knownVersion: recorded.version }), { snapshot: null })
+  }
+  const manual = await call('host-secret', 'record', {
+    roomId: initial.roomId, index: 0, draft: { ...draft, fan: 90 },
+    expectedVersion: recorded.version, operationId: 'manual-override',
+  })
+  for (const openId of ['host-secret', 'south-secret', 'west-secret', 'north-secret']) {
+    const { snapshot } = await call(openId, 'get', { roomId: initial.roomId })
+    assert.equal(snapshot.version, manual.version)
+    assert.deepEqual(snapshot.match.records, [{ ...draft, fan: 90 }])
+    assert.deepEqual(rules.scoreSummary(snapshot.match.records).totals, [-8, 114, -8, -98])
   }
 })
 
