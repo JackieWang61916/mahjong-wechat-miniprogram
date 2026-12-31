@@ -10,7 +10,7 @@ import { useLanguage } from '../../adapters/language'
 import { formatMatchName, formatTimestamp, rankedPlayers, type MatchRecord } from '../../core/matches'
 // #ifdef MP-WEIXIN
 import { hasScorecard } from '../../scorecard/report'
-import { shareScorecard } from '../../scorecard/share'
+import { exportSelected, shareScorecard } from '../../scorecard/share'
 // #endif
 
 const { tr, language } = useLanguage()
@@ -47,6 +47,10 @@ function card(match: MatchRecord) {
 const firstBatch = 20
 const maxBatch = 1000
 const batches = shallowRef<ReturnType<typeof card>[][]>([])
+const selection = shallowRef<Set<string> | null>(null)
+// #ifdef MP-WEIXIN
+const completed = shallowRef<MatchRecord[]>([])
+// #endif
 let saved: MatchRecord[] = []
 let shown = 0
 let visible = false
@@ -97,6 +101,10 @@ function project(deletedId?: string) {
 
 function refresh(deletedId?: string) {
   saved = loadMatches()
+  // #ifdef MP-WEIXIN
+  selection.value = null
+  completed.value = saved.filter(hasScorecard)
+  // #endif
   revision++
   project(deletedId)
 }
@@ -109,6 +117,25 @@ onShow(() => {
 })
 watch(language, () => { if (visible) project() })
 // #ifdef MP-WEIXIN
+function changeMode(enabled: boolean) {
+  revision++
+  selection.value = enabled ? new Set() : null
+}
+
+function toggleAll() {
+  if (!selection.value) return
+  selection.value = selection.value.size === completed.value.length
+    ? new Set() : new Set(completed.value.map(match => match.id))
+}
+
+function exportBatch() {
+  const chosen = selection.value
+  if (!visible || !chosen?.size) return
+  const rows = completed.value.filter(match => chosen.has(match.id))
+  if (rows.length !== chosen.size) return
+  void exportSelected(rows, () => visible && selection.value === chosen)
+}
+
 onReachBottom(() => {
   if (!visible || shown >= saved.length) return
   batches.value = batches.value.concat([take(batchLength(shown))])
@@ -117,14 +144,24 @@ onReachBottom(() => {
 
 // 只在列表注册一次事件，避免重排后旧行的闭包留在页面上。
 type MatchTap = {
-  target?: { dataset?: { open?: string, remove?: string, report?: string } }
+  target?: { dataset?: { open?: string, remove?: string, report?: string, select?: string } }
   currentTarget?: { dataset?: { revision?: string | number } }
 }
 async function onMatchTap(event: MatchTap) {
   if (!visible || Number(event.currentTarget?.dataset?.revision) !== revision) return
-  const { open, remove, report } = event.target?.dataset ?? {}
-  const id = open || remove || report
+  const { open, remove, report, select } = event.target?.dataset ?? {}
+  const id = open || remove || report || select
   if (!id || !batches.value.some(rows => rows.some(row => row.id === id))) return
+  // #ifdef MP-WEIXIN
+  if (selection.value) {
+    if (!select || !completed.value.some(match => match.id === select)) return
+    const next = new Set(selection.value)
+    if (next.has(select)) next.delete(select)
+    else next.add(select)
+    selection.value = next
+    return
+  }
+  // #endif
   if (open) return openMatch(id)
   const target = saved.find(row => row.id === id)
   if (!target) return
@@ -143,6 +180,23 @@ async function onMatchTap(event: MatchTap) {
 
 <template>
   <view class="history-page">
+    <!-- #ifdef MP-WEIXIN -->
+    <view v-if="completed.length >= 2" class="batch-tools">
+      <template v-if="selection !== null">
+        <button class="delete-button batch-cancel" @tap="changeMode(false)">{{ tr('取消', 'Cancel') }}</button>
+        <button class="delete-button batch-all" @tap="toggleAll">
+          {{ selection.size === completed.length ? tr('取消全选', 'Clear') : tr('全选完局', 'Select all') }}
+        </button>
+        <button class="small-button batch-export" :disabled="!selection.size" @tap="exportBatch">
+          {{ tr('导出', 'Export') }} ({{ selection.size }})
+        </button>
+      </template>
+      <template v-else>
+        <text>{{ tr(`已完局 ${completed.length} 局`, `${completed.length} completed`) }}</text>
+        <button class="delete-button batch-start" @tap="changeMode(true)">{{ tr('批量导出', 'Batch export') }}</button>
+      </template>
+    </view>
+    <!-- #endif -->
     <view v-if="batches.length" class="match-list" :data-revision="revision" @tap="onMatchTap">
       <template v-for="(rows, index) in batches" :key="index">
         <view v-for="match in rows" :key="match.id" class="match-card">
@@ -151,7 +205,16 @@ async function onMatchTap(event: MatchTap) {
               <text class="row-label">{{ tr('时间', 'Time') }}</text>
               <text class="match-name">{{ match.time }}</text>
             </view>
-            <view class="match-actions">
+            <!-- #ifdef MP-WEIXIN -->
+            <view v-if="selection !== null" class="match-actions">
+              <button v-if="match.shareable" class="delete-button batch-select" :class="{ chosen: selection.has(match.id) }"
+                :aria-pressed="selection.has(match.id)" :data-select="match.id">
+                {{ selection.has(match.id) ? tr('已选', 'Selected') : tr('选择', 'Select') }}
+              </button>
+              <text v-else class="row-label">{{ tr('未完局', 'In progress') }}</text>
+            </view>
+            <!-- #endif -->
+            <view v-if="!selection" class="match-actions">
               <button class="small-button" hover-class="open-pressed" :data-open="match.id">{{ match.finished ? tr('查看', 'View') : tr('继续', 'Continue') }}</button>
               <!-- #ifdef MP-WEIXIN -->
               <button v-if="match.shareable" class="small-button scorecard-button" :data-report="match.id">{{ tr('成绩单', 'Results') }}</button>
@@ -215,7 +278,12 @@ async function onMatchTap(event: MatchTap) {
 .small-button, .delete-button { display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 54rpx; min-width: 92rpx; margin: 0; padding: 9rpx 18rpx; border-radius: 8rpx; font-size: 19rpx; font-weight: 600; line-height: 1.3; }
 .small-button { color: #fff; background: #30343a; border: 1px solid #30343a; }
 /* #ifdef MP-WEIXIN */
-.scorecard-button { color: var(--ui-accent); background: var(--ui-accent-soft); border-color: transparent; }
+.scorecard-button { color: #30343a; background: #fff; border-color: #c8ccd1; }
+.batch-tools { position: sticky; top: 0; z-index: 2; display: flex; gap: 12rpx; align-items: center; padding: 10rpx 0 18rpx; background: var(--ui-bg); color: var(--ui-muted); font-size: 24rpx; }
+.batch-tools button, .batch-select { min-height: 66rpx; font-size: 23rpx; }
+.batch-tools .batch-start, .batch-tools .batch-export { margin-left: auto; }
+.batch-select.chosen { color: #fff; background: #30343a; border-color: #30343a; }
+.batch-export[disabled] { color: var(--ui-muted); background: #e5e9eb; border-color: transparent; }
 /* #endif */
 .delete-button { color: #51565d; background: #fff; border: 1px solid #c8ccd1; }
 .open-pressed { background: #111418; border-color: #111418; }

@@ -26,6 +26,11 @@
 .score-page .score-row .total-value {
   font-size: calc(var(--score-size) - 1px);
 }
+.score-page .info-row .scorecard-button {
+  color: #30343a;
+  background: transparent;
+  text-decoration: underline;
+}
 /* #endif */
 
 :root, page {

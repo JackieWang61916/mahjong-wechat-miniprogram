@@ -868,7 +868,7 @@ async function restoreMatch(match: MatchRecord) {
 .history-window-spacer { display: block; width: 100%; pointer-events: none; }
 .history-name { color: var(--ui-ink); font-size: 28rpx; font-weight: 700; overflow-wrap: anywhere; }
 .history-actions { display: flex; flex-wrap: wrap; gap: 10rpx; margin-top: 6rpx; }
-.history-actions .scorecard-button, .history-scores .scorecard-button { background: var(--ui-accent-soft); color: var(--ui-accent); }
+.history-actions .scorecard-button, .history-scores .scorecard-button { background: #fff; color: #30343a; border-color: #c8ccd1; }
 .history-scores .scorecard-button { width: 100%; border-radius: 0; }
 .history-card > .room-button { justify-self: start; margin-top: 6rpx; }
 .archive-link { display: grid; gap: 6rpx; }

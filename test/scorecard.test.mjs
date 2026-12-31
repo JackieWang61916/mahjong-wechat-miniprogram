@@ -106,7 +106,10 @@ function wechat(t) {
   const events = { exports: [], menus: [], previews: [], messages: [] }
   let page = {}
   globalThis.getCurrentPages = () => [page]
-  globalThis.uni = { showToast({ title }) { events.messages.push(title) } }
+  globalThis.uni = {
+    showToast({ title }) { events.messages.push(title) },
+    showActionSheet(opts) { opts.success({ tapIndex: 0 }) },
+  }
   globalThis.wx = {
     createOffscreenCanvas: opts => ({ ...opts, getContext: () => canvasText().context }),
     canvasToTempFilePath: opts => { events.exports.push(opts) },
